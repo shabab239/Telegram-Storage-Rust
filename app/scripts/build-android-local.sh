@@ -30,9 +30,13 @@ targets=(
 )
 
 jni=src-tauri/gen/android/app/src/main/jniLibs
+# Cargo may be configured to build outside the project (CARGO_TARGET_DIR or
+# build.target-dir), so ask it where the libraries end up.
+target_dir=$(cd src-tauri && cargo metadata --format-version 1 --no-deps \
+  | node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>console.log(JSON.parse(s).target_directory))")
 for entry in "${targets[@]}"; do
   read -r triple target abi <<<"$entry"
-  lib="src-tauri/target/$triple/release/libapp_lib.so"
+  lib="$target_dir/$triple/release/libapp_lib.so"
   rm -f "$lib"
   # Compiles the library, then fails only at the symlink step; that is expected here.
   npm run tauri -- android build --apk --target "$target" || true
