@@ -35,7 +35,7 @@ Folders created by Telegram Drive are still recognized, so an existing Telegram 
 | Windows 10/11 | Installer (`*-setup.exe`) on the [Releases](https://github.com/shabab239/Telegram-Storage-Rust/releases) page |
 | Linux | `.deb` and `.AppImage` on the Releases page |
 | macOS | Build from source |
-| Android / Android TV | Build from source (see [Android](#android)) |
+| Android 7+ / Android TV | `*_android.apk` on the Releases page (phones, tablets, TV and emulators in one file) |
 
 ## First-time setup
 
@@ -103,17 +103,22 @@ The native Android layer (activities, foreground transfer service, Keystore secr
 
 ```bash
 cd app
-rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android i686-linux-android
+rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android
 npm run tauri android init
 node scripts/apply-android-overrides.cjs
-python ../assets/brand/build_brand.py   # puts the launcher icons into the Android project
 npm run android:jni:check
-npm run tauri android build
+npm run tauri android build -- --apk --target aarch64 --target armv7 --target x86_64
 ```
+
+Release builds are signed with `app/android-overrides/app/keystore.properties` (not in git: `storeFile`, `storePassword`, `keyAlias`, `keyPassword`).
+
+On Windows without Developer Mode, `tauri android build` stops when it tries to create symbolic links. Use `bash scripts/build-android-local.sh` instead: it compiles each library through Tauri, copies them into the project and runs Gradle. The APK lands in `app/`.
+
+The release workflow builds the APK too once two repository secrets exist: `ANDROID_KEYSTORE_BASE64` (the keystore file in base64) and `ANDROID_KEYSTORE_PASSWORD`.
 
 ### Brand images
 
-The logo source is `assets/brand/logo.svg`. `assets/brand/build_brand.py` regenerates the app icons, the in-app logo and the Android TV banner from it.
+The logo source is `assets/brand/logo.svg`. `assets/brand/build_brand.py` regenerates the app icons, the in-app logo, the Android launcher icons and the Android TV banner from it.
 
 ### Releases and updates
 

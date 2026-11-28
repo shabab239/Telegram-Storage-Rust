@@ -1,6 +1,6 @@
 [package]
 name = "app"
-version = "1.0.0"
+version = "1.1.0"
 description = "Telegram Storage: a local-first file workspace for files stored in your own Telegram account, built with Tauri, Rust and React."
 authors = ["Shabab"]
 edition = "2021"
@@ -138,3 +138,7 @@ test = false
 name = "native_e2e"
 path = "tests/native_e2e.rs"
 required-features = ["native-e2e"]
+
+[profile.release]
+# Drop symbol tables from release binaries (about 19 MB less per Android ABI).
+strip = true

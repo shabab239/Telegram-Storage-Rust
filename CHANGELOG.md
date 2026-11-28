@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.1.0
+
+Android release.
+
+- First Android build of this version: one signed APK for arm64, armv7 and x86_64.
+- Fixed the Android build, which upstream 4.2.0 broke: Folder Sync code was used on Android while its module was compiled for desktop only.
+- Android project moved to the current Tauri template (Gradle 9, Android Gradle Plugin 9, Kotlin 2.2) and NDK 28.
+- New launcher icons with the accent color behind them.
+- No desktop update checks on Android; new versions come from the Releases page.
+- Release binaries are stripped of symbol tables, which makes the APK and the desktop builds smaller.
+
 ## 1.0.0
 
 First release of Telegram Storage, built on Telegram Drive 4.2.0 by Cameron Amer.

@@ -1,4 +1,5 @@
 import java.util.Properties
+import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
 plugins {
     id("com.android.application")
@@ -24,7 +25,7 @@ val copyAndroidCppRuntime by tasks.registering(Copy::class) {
     val sdkRoot = providers.environmentVariable("ANDROID_HOME")
         .orElse(providers.environmentVariable("ANDROID_SDK_ROOT"))
         .orElse("${System.getProperty("user.home")}/Library/Android/sdk")
-    val ndkVersion = providers.gradleProperty("android.ndkVersion").orElse("30.0.14904198")
+    val ndkVersion = providers.gradleProperty("android.ndkVersion").orElse("28.2.13676358")
     val hostOs = System.getProperty("os.name").lowercase()
     val hostArch = System.getProperty("os.arch").lowercase()
     val hostTag = when {
@@ -54,7 +55,7 @@ val copyAndroidCppRuntime by tasks.registering(Copy::class) {
 
 android {
     compileSdk = 36
-    ndkVersion = "30.0.14904198"
+    ndkVersion = "28.2.13676358"
     namespace = "com.shabab239.telegramstorage"
     defaultConfig {
         manifestPlaceholders["usesCleartextTraffic"] = "false"
@@ -105,17 +106,26 @@ android {
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(
-                *fileTree(".") { include("**/*.pro") }
-                    .plus(getDefaultProguardFile("proguard-android-optimize.txt"))
+                *fileTree(".") {
+                    include("**/*.pro")
+                    exclude("build/**")
+                }.plus(getDefaultProguardFile("proguard-android-optimize.txt"))
                     .toList().toTypedArray()
             )
         }
     }
-    kotlinOptions {
-        jvmTarget = "1.8"
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_1_8
+        targetCompatibility = JavaVersion.VERSION_1_8
     }
     buildFeatures {
         buildConfig = true
+    }
+}
+
+kotlin {
+    compilerOptions {
+        jvmTarget = JvmTarget.JVM_1_8
     }
 }
 
@@ -151,13 +161,12 @@ dependencies {
     implementation("androidx.work:work-runtime-ktx:2.10.1")
     implementation("androidx.biometric:biometric:1.1.0")
     implementation("androidx.profileinstaller:profileinstaller:1.4.1")
-    // Tauri's generated Android project currently compiles with Kotlin 1.9.
-    // Media3 1.4 retains that metadata compatibility while providing the
-    // ExoPlayer range-streaming, controls, and PiP APIs used by the app.
+    // Media3 provides the ExoPlayer range-streaming, controls and PiP APIs.
     implementation("androidx.media3:media3-exoplayer:1.4.1")
     implementation("androidx.media3:media3-ui:1.4.1")
     implementation("androidx.media3:media3-session:1.4.1")
     implementation("com.google.android.material:material:1.12.0")
+    implementation("androidx.lifecycle:lifecycle-process:2.10.0")
     testImplementation("junit:junit:4.13.2")
     androidTestImplementation("androidx.test:core:1.6.1")
     androidTestImplementation("androidx.test:runner:1.6.2")
@@ -165,4 +174,4 @@ dependencies {
     androidTestImplementation("androidx.test.espresso:espresso-core:3.6.1")
 }
 
-apply(from = "tauri.build.gradle.kts")
+apply(from = file("tauri.build.gradle.kts"))

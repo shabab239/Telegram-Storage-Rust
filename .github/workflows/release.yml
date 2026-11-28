@@ -76,3 +76,90 @@ jobs:
           releaseBody: See CHANGELOG.md for what changed.
           releaseDraft: false
           includeUpdaterJson: true
+
+  # Android needs the release keystore as two repository secrets:
+  # ANDROID_KEYSTORE_BASE64 (the .jks file, base64) and ANDROID_KEYSTORE_PASSWORD.
+  # Without them the job is skipped instead of publishing an APK that cannot
+  # be updated later.
+  android:
+    name: Build (Android)
+    needs: build
+    runs-on: ubuntu-22.04
+    env:
+      HAS_KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' }}
+      NDK_VERSION: 28.2.13676358
+    steps:
+      - name: Check signing secrets
+        if: env.HAS_KEYSTORE != 'true'
+        run: echo "::notice::ANDROID_KEYSTORE_BASE64 is not set, so no APK is built for this release."
+
+      - uses: actions/checkout@v5
+        if: env.HAS_KEYSTORE == 'true'
+
+      - uses: actions/setup-node@v5
+        if: env.HAS_KEYSTORE == 'true'
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+
+      - uses: actions/setup-java@v5
+        if: env.HAS_KEYSTORE == 'true'
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - uses: dtolnay/rust-toolchain@stable
+        if: env.HAS_KEYSTORE == 'true'
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android
+
+      - uses: Swatinem/rust-cache@v2
+        if: env.HAS_KEYSTORE == 'true'
+        with:
+          workspaces: app/src-tauri
+
+      - name: Install the Android NDK
+        if: env.HAS_KEYSTORE == 'true'
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;$NDK_VERSION"
+          echo "NDK_HOME=$ANDROID_HOME/ndk/$NDK_VERSION" >> "$GITHUB_ENV"
+
+      - name: Install npm packages
+        if: env.HAS_KEYSTORE == 'true'
+        working-directory: app
+        run: npm ci
+
+      - name: Generate the Android project
+        if: env.HAS_KEYSTORE == 'true'
+        working-directory: app
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          npm run tauri -- android init --ci
+          echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.jks"
+          {
+            echo "storeFile=$RUNNER_TEMP/release.jks"
+            echo "storePassword=$ANDROID_KEYSTORE_PASSWORD"
+            echo "keyAlias=telegramstorage"
+            echo "keyPassword=$ANDROID_KEYSTORE_PASSWORD"
+          } > android-overrides/app/keystore.properties
+          node scripts/apply-android-overrides.cjs
+          npm run android:jni:check
+
+      - name: Build the APK
+        if: env.HAS_KEYSTORE == 'true'
+        working-directory: app
+        run: |
+          npm run tauri -- android build --apk --target aarch64 --target armv7 --target x86_64
+          apk=$(find src-tauri/gen/android/app/build/outputs/apk/universal/release -name '*.apk' | head -1)
+          cp "$apk" "$RUNNER_TEMP/Telegram.Storage_${GITHUB_REF_NAME#v}_android.apk"
+
+      - name: Attach the APK to the release
+        if: env.HAS_KEYSTORE == 'true'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.ref_name }}
+          files: ${{ runner.temp }}/Telegram.Storage_*_android.apk

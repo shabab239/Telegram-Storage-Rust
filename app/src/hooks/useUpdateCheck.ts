@@ -5,6 +5,7 @@ import { openUrl } from '@tauri-apps/plugin-opener';
 import { getInstallationInfo, RELEASES_URL } from '../services/installationInfo';
 import { useSettings } from '../context/SettingsContext';
 import { INITIAL_UPDATE_CHECK_DELAY_MS, UPDATE_RECHECK_INTERVAL_MS } from '../services/updatePolicy';
+import { isAndroidPlatform } from '../utils/platform';
 
 interface UpdateState {
     checking: boolean;
@@ -44,7 +45,8 @@ export function useUpdateCheck() {
     const checkGeneration = useRef(0);
     const lastCheckAt = useRef(0);
     const { settings, isLoaded } = useSettings();
-    const automaticChecks = isLoaded && settings.autoUpdate !== false;
+    // The signed updater is desktop-only; Android gets new APKs from the Releases page.
+    const automaticChecks = !isAndroidPlatform && isLoaded && settings.autoUpdate !== false;
 
     const checkForUpdates = useCallback((): Promise<UpdateCheckResult> => {
         if (checkPromise.current) return checkPromise.current;

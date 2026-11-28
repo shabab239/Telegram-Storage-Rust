@@ -110,7 +110,6 @@ pub mod mp4_utils;
 pub mod server;
 mod server_lifecycle;
 pub mod share_routes;
-#[cfg(not(any(target_os = "android", target_os = "ios")))]
 pub mod sync_engine;
 pub mod transcode;
 pub mod upload_service;

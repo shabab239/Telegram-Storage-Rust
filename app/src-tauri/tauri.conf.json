@@ -12,7 +12,7 @@
     }
   },
   "productName": "Telegram Storage",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "identifier": "com.shabab239.telegramstorage",
   "build": {
     "beforeDevCommand": "npm run dev",

@@ -82,10 +82,18 @@ def main() -> int:
 
         Image.open(tmp / "tv_banner.png").convert("RGB").save(TV_BANNER)
 
-        # Android launcher icons live in the generated project (`tauri android init`).
-        android_res = APP / "src-tauri" / "gen" / "android" / "app" / "src" / "main" / "res"
-        if android_res.is_dir() and (generated / "android").is_dir():
-            shutil.copytree(generated / "android", android_res, dirs_exist_ok=True)
+        # Android launcher icons are committed in android-overrides (applied over the
+        # generated project), with the accent as the adaptive-icon background.
+        if (generated / "android").is_dir():
+            overrides_res = APP / "android-overrides" / "app" / "src" / "main" / "res"
+            for folder in (generated / "android").iterdir():
+                if folder.is_dir() and folder.name.startswith("mipmap"):
+                    shutil.copytree(folder, overrides_res / folder.name, dirs_exist_ok=True)
+            (overrides_res / "values" / "ic_launcher_background.xml").write_text(
+                '<?xml version="1.0" encoding="utf-8"?>\n<resources>\n'
+                f'  <color name="ic_launcher_background">{ACCENT.upper()}</color>\n</resources>\n',
+                encoding="utf-8",
+            )
 
     print("Brand images rebuilt.")
     return 0
