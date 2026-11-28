@@ -82,6 +82,7 @@ pub mod temp_artifacts;
 mod traffic;
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 pub mod transfer_engine;
+pub mod upload_lanes;
 pub mod vpn_optimizer;
 
 use tauri::{Emitter, Manager};

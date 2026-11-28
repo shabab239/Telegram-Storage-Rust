@@ -28,7 +28,28 @@ pub const PART_BYTES: usize = 512 * 1024;
 /// which needs a checksum of the whole file. They are simply sent again.
 pub const RESUMABLE_FROM_BYTES: u64 = 10 * 1024 * 1024;
 /// Parts sent at once, as the Telegram client library does.
-const WORKERS: usize = 4;
+const WORKERS: usize = 2 * crate::upload_lanes::LANES;
+
+/// Counts the bytes Telegram has confirmed, for the transfer speed display.
+pub struct CountingSink<S> {
+    pub sink: S,
+    pub sent: std::sync::Arc<std::sync::atomic::AtomicU64>,
+}
+impl<S: PartSink> PartSink for CountingSink<S> {
+    async fn save_part(
+        &self,
+        file_id: i64,
+        part: i32,
+        total_parts: i32,
+        bytes: Vec<u8>,
+    ) -> Result<(), String> {
+        let len = bytes.len() as u64;
+        self.sink.save_part(file_id, part, total_parts, bytes).await?;
+        self.sent
+            .fetch_add(len, std::sync::atomic::Ordering::Relaxed);
+        Ok(())
+    }
+}
 /// Telegram discards the parts of an unfinished upload after some hours. An
 /// older record is not worth verifying; if a younger one has expired on
 /// Telegram's side anyway, publishing fails and the upload starts over.
@@ -70,7 +91,8 @@ impl<S: PartSink> PartSink for PacedSink<S> {
     }
 }
 
-pub struct TelegramSink(pub grammers_client::Client);
+/// Sends parts round-robin over the given connections (see `upload_lanes`).
+pub struct TelegramSink(pub Vec<grammers_client::Client>);
 
 impl PartSink for TelegramSink {
     async fn save_part(
@@ -80,8 +102,8 @@ impl PartSink for TelegramSink {
         total_parts: i32,
         bytes: Vec<u8>,
     ) -> Result<(), String> {
-        let stored = self
-            .0
+        let client = &self.0[part as usize % self.0.len()];
+        let stored = client
             .invoke(&grammers_tl_types::functions::upload::SaveBigFilePart {
                 file_id,
                 file_part: part,

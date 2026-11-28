@@ -8,7 +8,7 @@ A local-first file workspace on top of your own Telegram account.
 
 Organize, upload, preview, stream, sync and share the files you keep in Saved Messages and private Telegram channels. Built with Tauri 2, Rust and React.
 
-[Releases](https://github.com/shabab239/Telegram-Storage-Rust/releases) · [Changelog](CHANGELOG.md) · [Privacy](PRIVACY.md) · [Security](SECURITY.md)
+[Releases](https://github.com/shabab239/Telegram-Storage-Rust/releases) · [User manual](Docs/USER_MANUAL.md) · [Changelog](CHANGELOG.md) · [Privacy](PRIVACY.md) · [Security](SECURITY.md)
 
 </div>
 
@@ -47,6 +47,8 @@ Telegram requires every third-party client to use its own API ID and API hash. T
 3. Open Telegram Storage and enter them. They stay on your device; the hash goes into the operating system's credential store.
 4. Sign in with your phone number and the login code, or scan the QR code on desktop. Enter your cloud password if you have one.
 5. Use **Saved Messages**, or create channels that the app shows as folders.
+
+The [user manual](Docs/USER_MANUAL.md) covers everything else, including where your files are stored.
 
 > [!WARNING]
 > The API hash, login codes, session data, vault passphrases, REST keys and WebDAV links are secrets. Never paste them into issues, logs or screenshots.

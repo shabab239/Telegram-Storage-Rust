@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.1.2
+
+- Faster uploads: files of 10 MB or more go over 8 Telegram connections at once instead of one. Telegram slows each connection to roughly 1 MB/s after a short burst, so one connection was the limit.
+- The upload speed shown is now what Telegram has confirmed, averaged over a few seconds, instead of the bytes read from disk. No more false 50 MB/s peaks or jumpy numbers.
+- New [user manual](Docs/USER_MANUAL.md), including where your files are stored.
+
 ## 1.1.1
 
 - QR sign-in now finishes. Before, the app never asked Telegram for the result after the scan, so it waited forever and the phone listed an incomplete login. Accounts on another Telegram data center and accounts with two-step verification now complete too.

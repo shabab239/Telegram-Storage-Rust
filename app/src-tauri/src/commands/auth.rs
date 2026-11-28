@@ -128,6 +128,7 @@ pub async fn ensure_client_initialized(
         if let Some(shutdown_tx) = guard.take() {
             log::info!("Signaling old runner to shutdown...");
             let _ = shutdown_tx.send(());
+            crate::upload_lanes::reset();
             true
         } else {
             false
@@ -345,6 +346,7 @@ pub async fn cmd_reconnect_with_network_settings(
         if let Some(shutdown_tx) = shutdown_guard.take() {
             log::info!("Signaling runner shutdown for reconnect...");
             let _ = shutdown_tx.send(());
+            crate::upload_lanes::reset();
         }
         *clients = None;
     }
@@ -430,6 +432,7 @@ pub async fn cmd_logout(
         if let Some(shutdown_tx) = shutdown_guard.take() {
             log::info!("Signaling runner shutdown for logout...");
             let _ = shutdown_tx.send(());
+            crate::upload_lanes::reset();
         }
     }
 

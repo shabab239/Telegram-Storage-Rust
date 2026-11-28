@@ -1480,14 +1480,18 @@ impl Drop for AbortOnDrop {
     }
 }
 
-/// Report an upload's progress from the bytes its reader has consumed.
+/// Report an upload's progress from the bytes its reader has consumed, and
+/// its speed from the bytes Telegram confirmed (`sent`) over the last few
+/// seconds. Reads run ahead of the network, so they would show false peaks.
 fn spawn_upload_progress(
     app: &tauri::AppHandle,
     cancelled: Arc<tokio::sync::RwLock<HashSet<String>>>,
     transfer_id: &str,
     total_bytes: u64,
     counter: std::sync::Arc<std::sync::atomic::AtomicU64>,
+    sent: std::sync::Arc<std::sync::atomic::AtomicU64>,
 ) -> Option<AbortOnDrop> {
+    const SPEED_WINDOW: std::time::Duration = std::time::Duration::from_secs(3);
     if transfer_id.is_empty() {
         return None;
     }
@@ -1495,18 +1499,33 @@ fn spawn_upload_progress(
     let transfer_id = transfer_id.to_string();
     Some(AbortOnDrop(tokio::spawn(async move {
         let mut last_bytes = 0u64;
-        let mut last_time = std::time::Instant::now();
+        let mut last_sent = 0u64;
+        let mut samples = std::collections::VecDeque::new();
+        samples.push_back((std::time::Instant::now(), 0u64));
         let mut idle_reported = false;
         loop {
             tokio::time::sleep(std::time::Duration::from_millis(250)).await;
             let current = counter.load(std::sync::atomic::Ordering::Relaxed);
+            let sent_now = sent.load(std::sync::atomic::Ordering::Relaxed);
             let now = std::time::Instant::now();
+            // A restarted attempt counts from zero again.
+            if sent_now < last_sent {
+                samples.clear();
+            }
+            samples.push_back((now, sent_now));
+            while samples.len() > 2
+                && now.duration_since(samples[0].0) > SPEED_WINDOW
+            {
+                samples.pop_front();
+            }
             // While nothing moves (waiting on Telegram, or finished reading)
             // one report of zero speed is enough.
-            if current != last_bytes || !idle_reported {
-                let elapsed = now.duration_since(last_time).as_secs_f64();
+            let moving = current != last_bytes || sent_now != last_sent;
+            if moving || !idle_reported {
+                let (start, start_sent) = samples[0];
+                let elapsed = now.duration_since(start).as_secs_f64();
                 let speed = if elapsed > 0.0 {
-                    (current.saturating_sub(last_bytes) as f64 / elapsed) as u64
+                    (sent_now.saturating_sub(start_sent) as f64 / elapsed) as u64
                 } else {
                     0
                 };
@@ -1525,10 +1544,10 @@ fn spawn_upload_progress(
                         speed_bytes_per_sec: speed,
                     },
                 );
-                idle_reported = current == last_bytes;
+                idle_reported = !moving;
             }
             last_bytes = current;
-            last_time = now;
+            last_sent = sent_now;
             if cancelled.read().await.contains(&transfer_id) {
                 break;
             }
@@ -1606,6 +1625,7 @@ async fn pace_download(
 #[allow(clippy::too_many_arguments)] // Carries the upload source, cancellation and account-bound traffic policy.
 async fn send_upload_stream<R: tokio::io::AsyncRead + Unpin + Send>(
     client: &grammers_client::Client,
+    lanes: Vec<grammers_client::Client>,
     resumable: Option<&ResumableUpload>,
     reader: &mut R,
     total_bytes: u64,
@@ -1613,13 +1633,17 @@ async fn send_upload_stream<R: tokio::io::AsyncRead + Unpin + Send>(
     envelope_header: Option<&[u8]>,
     cancel: &mut oneshot::Receiver<()>,
     traffic: crate::traffic::Traffic,
+    sent: std::sync::Arc<std::sync::atomic::AtomicU64>,
 ) -> Result<SentParts, String> {
     let upload = async {
         match resumable {
             Some(resumable) => {
-                let sink = crate::resumable_upload::PacedSink {
-                    sink: TelegramSink(client.clone()),
-                    traffic: traffic.clone(),
+                let sink = crate::resumable_upload::CountingSink {
+                    sink: crate::resumable_upload::PacedSink {
+                        sink: TelegramSink(lanes),
+                        traffic: traffic.clone(),
+                    },
+                    sent: sent.clone(),
                 };
                 match resumable
                     .upload(&sink, reader, total_bytes, &remote_name, envelope_header)
@@ -1647,6 +1671,11 @@ async fn send_upload_stream<R: tokio::io::AsyncRead + Unpin + Send>(
                 }
             }
             None => {
+                // Small files go out in one short burst; reads stand in for sends.
+                let reader = SentReader {
+                    inner: reader,
+                    sent: sent.clone(),
+                };
                 let mut reader = crate::traffic::Reader::new(reader, traffic.clone());
                 client
                     .upload_stream(&mut reader, total_bytes as usize, remote_name)
@@ -1662,6 +1691,29 @@ async fn send_upload_stream<R: tokio::io::AsyncRead + Unpin + Send>(
     tokio::select! {
         result = upload => result,
         _ = cancel => Ok(SentParts::Cancelled),
+    }
+}
+
+/// Counts the bytes read through it into `sent`.
+struct SentReader<R> {
+    inner: R,
+    sent: std::sync::Arc<std::sync::atomic::AtomicU64>,
+}
+
+impl<R: tokio::io::AsyncRead + Unpin> tokio::io::AsyncRead for SentReader<R> {
+    fn poll_read(
+        mut self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+        buf: &mut tokio::io::ReadBuf<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        let before = buf.filled().len();
+        let result = std::pin::Pin::new(&mut self.inner).poll_read(cx, buf);
+        if let std::task::Poll::Ready(Ok(())) = &result {
+            let read = (buf.filled().len() - before) as u64;
+            self.sent
+                .fetch_add(read, std::sync::atomic::Ordering::Relaxed);
+        }
+        result
     }
 }
 
@@ -2599,12 +2651,14 @@ async fn cmd_upload_file_inner(
     };
 
     let bytes_counter = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
+    let sent_counter = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
     let _progress = spawn_upload_progress(
         &app_handle,
         state.cancelled_transfers.clone(),
         &tid,
         size,
         bytes_counter.clone(),
+        sent_counter.clone(),
     );
 
     // Check cancellation before starting
@@ -2625,13 +2679,20 @@ async fn cmd_upload_file_inner(
 
     loop {
         bytes_counter.store(0, std::sync::atomic::Ordering::Relaxed);
+        sent_counter.store(0, std::sync::atomic::Ordering::Relaxed);
         let (mut reader, file_size) =
             ProgressReader::with_counter(&path, bytes_counter.clone()).await?;
         if file_size != size {
             return Err("Source file size changed before the upload started".to_string());
         }
+        let lanes = if resumable.is_some() {
+            crate::upload_lanes::clients(&state, net_config.inner(), &client).await
+        } else {
+            vec![client.clone()]
+        };
         let (uploaded_file, resumed) = match send_upload_stream(
             &client,
+            lanes,
             resumable.as_ref(),
             &mut reader,
             size,
@@ -2643,6 +2704,7 @@ async fn cmd_upload_file_inner(
                 account: transfer_account.clone(),
                 direction: crate::traffic::Direction::Upload,
             },
+            sent_counter.clone(),
         )
         .await?
         {
@@ -2933,12 +2995,14 @@ async fn cmd_upload_file_encrypted(
     }
 
     let bytes_counter = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
+    let sent_counter = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
     let _progress = spawn_upload_progress(
         &app_handle,
         state.cancelled_transfers.clone(),
         &tid,
         plaintext_size,
         bytes_counter.clone(),
+        sent_counter.clone(),
     );
 
     // Check cancellation before starting
@@ -2968,6 +3032,7 @@ async fn cmd_upload_file_encrypted(
             None => None,
         };
         bytes_counter.store(0, std::sync::atomic::Ordering::Relaxed);
+        sent_counter.store(0, std::sync::atomic::Ordering::Relaxed);
         let (reader, observed_plaintext_size) =
             ProgressReader::with_counter(&path, bytes_counter.clone()).await?;
         if observed_plaintext_size != plaintext_size {
@@ -3016,8 +3081,14 @@ async fn cmd_upload_file_encrypted(
             None => BandwidthReservation::upload(bw_state.inner().clone(), ciphertext_size)?,
         };
 
+        let lanes = if resumable.is_some() {
+            crate::upload_lanes::clients(&state, net_config.inner(), &client).await
+        } else {
+            vec![client.clone()]
+        };
         let (uploaded_file, resumed) = match send_upload_stream(
             &client,
+            lanes,
             resumable.as_ref(),
             &mut encrypting_reader,
             ciphertext_size,
@@ -3029,6 +3100,7 @@ async fn cmd_upload_file_encrypted(
                 account: transfer_account.clone(),
                 direction: crate::traffic::Direction::Upload,
             },
+            sent_counter.clone(),
         )
         .await?
         {
