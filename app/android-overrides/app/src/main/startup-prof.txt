@@ -1,0 +1,3 @@
+# Startup Profile rules guide R8 class layout for the application entry path.
+Lcom/shabab239/telegramstorage/TelegramStorageApplication;
+Lcom/shabab239/telegramstorage/MainActivity;
