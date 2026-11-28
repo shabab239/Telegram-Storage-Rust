@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.1.1
+
+- QR sign-in now finishes. Before, the app never asked Telegram for the result after the scan, so it waited forever and the phone listed an incomplete login. Accounts on another Telegram data center and accounts with two-step verification now complete too.
+- An expired QR code is replaced automatically.
+
 ## 1.1.0
 
 Android release.

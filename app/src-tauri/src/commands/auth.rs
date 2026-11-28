@@ -9,7 +9,7 @@ use grammers_session::Session;
 use grammers_tl_types as tl;
 use std::ops::AsyncFnOnce;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Instant;
 use tauri::Manager;
@@ -230,7 +230,10 @@ pub async fn ensure_client_initialized(
     *state.runner_shutdown.lock().unwrap() = Some(shutdown_tx);
 
     // Spawn the network runner with shutdown support
-    let SenderPool { runner, .. } = pool;
+    let SenderPool {
+        runner, updates, ..
+    } = pool;
+    tauri::async_runtime::spawn(watch_qr_login_updates(updates));
     let sync_readiness = state.sync_readiness.clone();
     tauri::async_runtime::spawn(async move {
         tokio::select! {
@@ -1246,8 +1249,151 @@ pub(crate) async fn submit_two_step_password(
     }
 }
 
+/// QR sign-in that is waiting for the phone. Telegram expects exportLoginToken
+/// to be repeated with the same parameters once the phone accepts the token.
+#[derive(Clone)]
+struct PendingQrLogin {
+    api_id: i32,
+    api_hash: String,
+    /// Unix time after which the shown token is no longer valid.
+    expires: i32,
+}
+
+static PENDING_QR_LOGIN: std::sync::Mutex<Option<PendingQrLogin>> = std::sync::Mutex::new(None);
+
+/// Set when Telegram sends updateLoginToken, meaning the phone accepted the QR code.
+static QR_TOKEN_ACCEPTED: AtomicBool = AtomicBool::new(false);
+
+/// Drains the network updates of one client. Only updateLoginToken matters
+/// before sign-in; everything else is discarded as it was before.
+async fn watch_qr_login_updates(
+    mut updates: tokio::sync::mpsc::UnboundedReceiver<grammers_session::updates::UpdatesLike>,
+) {
+    use grammers_session::updates::UpdatesLike;
+    let is_login_token = |update: &tl::enums::Update| matches!(update, tl::enums::Update::LoginToken);
+    while let Some(update) = updates.recv().await {
+        let accepted = match &update {
+            UpdatesLike::Updates(tl::enums::Updates::UpdateShort(short)) => {
+                is_login_token(&short.update)
+            }
+            UpdatesLike::Updates(tl::enums::Updates::Updates(batch)) => {
+                batch.updates.iter().any(is_login_token)
+            }
+            UpdatesLike::Updates(tl::enums::Updates::Combined(batch)) => {
+                batch.updates.iter().any(is_login_token)
+            }
+            _ => false,
+        };
+        if accepted {
+            log::info!("QR login: the phone accepted the code");
+            QR_TOKEN_ACCEPTED.store(true, Ordering::SeqCst);
+        }
+    }
+}
+
+fn unix_now() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_secs() as i64)
+        .unwrap_or(0)
+}
+
+enum QrLoginStep {
+    /// Not accepted yet: show this `tg://login` URL as the QR code.
+    Show(String),
+    Authorized,
+    PasswordNeeded,
+}
+
+async fn qr_password_needed(client: &Client, state: &TelegramState) -> Result<QrLoginStep, String> {
+    let password = request_password_challenge(client).await?;
+    *state.password_token.lock().await = Some(password);
+    *PENDING_QR_LOGIN.lock().unwrap() = None;
+    log::info!("QR login: two-step verification password required");
+    Ok(QrLoginStep::PasswordNeeded)
+}
+
+/// Calls auth.exportLoginToken and finishes the sign-in when the phone has
+/// already accepted the token: on this data center (loginTokenSuccess) or on
+/// another one (loginTokenMigrateTo, then auth.importLoginToken there).
+async fn export_qr_login_token(
+    client: &Client,
+    state: &TelegramState,
+    captured: &CapturedAuthentication,
+    api_id: i32,
+    api_hash: &str,
+) -> Result<QrLoginStep, String> {
+    let request = tl::functions::auth::ExportLoginToken {
+        api_id,
+        api_hash: api_hash.to_string(),
+        except_ids: vec![],
+    };
+    let no_reply = "Telegram did not respond while preparing the QR code. Check your connection or proxy settings.";
+    let mut result = match timeout(Duration::from_secs(30), client.invoke(&request)).await {
+        Err(_) => return Err(no_reply.into()),
+        Ok(Err(error)) if error.is("SESSION_PASSWORD_NEEDED") => {
+            return qr_password_needed(client, state).await
+        }
+        Ok(Err(error)) => return Err(format!("ExportLoginToken failed: {}", error)),
+        Ok(Ok(result)) => result,
+    };
+
+    if let tl::enums::auth::LoginToken::MigrateTo(migrate) = result {
+        log::info!("QR login: account lives on data center {}", migrate.dc_id);
+        let session = state
+            .session
+            .lock()
+            .await
+            .as_ref()
+            .cloned()
+            .ok_or_else(|| "Telegram session is not initialized.".to_string())?;
+        session.set_home_dc_id(migrate.dc_id);
+        let import = tl::functions::auth::ImportLoginToken {
+            token: migrate.token,
+        };
+        result = match timeout(Duration::from_secs(30), client.invoke(&import)).await {
+            Err(_) => return Err(no_reply.into()),
+            Ok(Err(error)) if error.is("SESSION_PASSWORD_NEEDED") => {
+                return qr_password_needed(client, state).await
+            }
+            Ok(Err(error)) => return Err(map_auth_error(error)),
+            Ok(Ok(result)) => result,
+        };
+    }
+
+    match result {
+        tl::enums::auth::LoginToken::Token(token) => {
+            let url = format!("tg://login?token={}", URL_SAFE_NO_PAD.encode(&token.token));
+            *PENDING_QR_LOGIN.lock().unwrap() = Some(PendingQrLogin {
+                api_id,
+                api_hash: api_hash.to_string(),
+                expires: token.expires,
+            });
+            log::info!("QR login URL generated, expires at {}", token.expires);
+            Ok(QrLoginStep::Show(url))
+        }
+        tl::enums::auth::LoginToken::Success(success) => match success.authorization {
+            tl::enums::auth::Authorization::Authorization(authorization) => {
+                *PENDING_QR_LOGIN.lock().unwrap() = None;
+                *state.phone_login.lock().await = None;
+                complete_raw_login(client, state, authorization, captured).await?;
+                log::info!("QR login: signed in");
+                Ok(QrLoginStep::Authorized)
+            }
+            tl::enums::auth::Authorization::SignUpRequired(_) => Err(
+                "This account must be registered in an official Telegram app before it can be used here."
+                    .into(),
+            ),
+        },
+        tl::enums::auth::LoginToken::MigrateTo(_) => {
+            Err("Telegram moved the sign-in twice. Refresh the QR code and try again.".into())
+        }
+    }
+}
+
 /// QR Login -- Step 1: Export a login token and return the `tg://login?token=...` URL.
 /// The frontend renders this as a QR code for the user to scan with their phone.
+/// Returns `__authorized__` or `__password__` when no QR code is needed any more.
 #[tauri::command]
 pub async fn cmd_auth_qr_login(
     app_handle: tauri::AppHandle,
@@ -1278,94 +1424,68 @@ pub async fn cmd_auth_qr_login(
     }
 
     log::info!("Requesting QR login token...");
-
-    let result = client
-        .invoke(&tl::functions::auth::ExportLoginToken {
-            api_id,
-            api_hash: api_hash.clone(),
-            except_ids: vec![],
-        })
-        .await
-        .map_err(|e| format!("ExportLoginToken failed: {}", e))?;
-
-    match result {
-        tl::enums::auth::LoginToken::Token(t) => {
-            let encoded = URL_SAFE_NO_PAD.encode(&t.token);
-            let url = format!("tg://login?token={}", encoded);
-            log::info!("QR login URL generated, expires at {}", t.expires);
-            Ok(url)
-        }
-        tl::enums::auth::LoginToken::Success(success) => {
-            #[cfg(not(any(target_os = "android", target_os = "ios")))]
-            match success.authorization {
-                tl::enums::auth::Authorization::Authorization(authorization) => {
-                    complete_raw_login(&client, &state, authorization, &captured).await?;
-                }
-                _ => return Err("Telegram did not confirm an existing account".into()),
-            }
-            #[cfg(any(target_os = "android", target_os = "ios"))]
-            let _ = (&captured, success);
-            // Already authorized (e.g. from a previous session)
-            log::info!("QR login: already authorized");
-            Ok("__authorized__".to_string())
-        }
-        tl::enums::auth::LoginToken::MigrateTo(m) => {
-            log::info!("QR login: need to migrate to DC {}", m.dc_id);
-            let encoded = URL_SAFE_NO_PAD.encode(&m.token);
-            let url = format!("tg://login?token={}", encoded);
-            Ok(url)
-        }
+    QR_TOKEN_ACCEPTED.store(false, Ordering::SeqCst);
+    match export_qr_login_token(&client, &state, &captured, api_id, &api_hash).await? {
+        QrLoginStep::Show(url) => Ok(url),
+        QrLoginStep::Authorized => Ok("__authorized__".to_string()),
+        QrLoginStep::PasswordNeeded => Ok("__password__".to_string()),
     }
 }
 
 /// QR Login -- Step 2: Poll for scan completion.
-/// Checks if the session became authorized after the user scanned the QR code.
 ///
-/// IMPORTANT: We must NOT call auth.exportLoginToken here for polling.
-/// Each call to exportLoginToken generates a NEW token and invalidates the
-/// previous one, causing the scanned QR code to fail with "Invalid code".
-/// Instead, we check is_authorized() which succeeds once the phone app
-/// accepts the token via auth.acceptLoginToken.
+/// Scanning alone does not sign this app in. The phone accepts the token,
+/// Telegram sends updateLoginToken, and only the next auth.exportLoginToken
+/// call returns the authorization. Without that call the phone keeps showing
+/// an incomplete login. The token is not re-exported before that, because a
+/// new token replaces the one in the QR code the user may be scanning.
+///
+/// `next_step` is `waiting`, `password`, `dashboard`, or `qr_expired` when the
+/// shown code ran out and the frontend should request a new one.
 #[tauri::command]
 pub async fn cmd_auth_qr_poll(state: State<'_, TelegramState>) -> Result<AuthResult, String> {
+    let waiting = |step: &str| AuthResult {
+        success: false,
+        next_step: Some(step.to_string()),
+        error: None,
+    };
     let (client, captured) = authentication_client(&state).await?;
 
-    // Check if the session is now authorized (user scanned QR on phone)
-    match client.is_authorized().await {
-        Ok(true) => {
-            log::info!("QR login: session authorized!");
-            #[cfg(not(any(target_os = "android", target_os = "ios")))]
-            let user = client.get_me().await.map_err(map_auth_error)?;
-            *state.phone_login.lock().await = None;
-            #[cfg(not(any(target_os = "android", target_os = "ios")))]
-            captured.complete_verified(&authenticated_peer(&user), None)?;
-            #[cfg(not(any(target_os = "android", target_os = "ios")))]
-            state
-                .sync_readiness
-                .mark_ready(captured.generation, user.bare_id());
-            #[cfg(any(target_os = "android", target_os = "ios"))]
-            let _ = &captured;
-            Ok(AuthResult {
+    let pending = PENDING_QR_LOGIN.lock().unwrap().clone();
+    let Some(pending) = pending else {
+        return Ok(waiting("waiting"));
+    };
+
+    if QR_TOKEN_ACCEPTED.swap(false, Ordering::SeqCst) {
+        return match export_qr_login_token(
+            &client,
+            &state,
+            &captured,
+            pending.api_id,
+            &pending.api_hash,
+        )
+        .await?
+        {
+            QrLoginStep::Authorized => Ok(AuthResult {
                 success: true,
                 next_step: Some("dashboard".to_string()),
                 error: None,
-            })
-        }
-        Ok(false) => {
-            // Not yet scanned or accepted
-            Ok(AuthResult {
-                success: false,
-                next_step: Some("waiting".to_string()),
+            }),
+            QrLoginStep::PasswordNeeded => Ok(AuthResult {
+                success: true,
+                next_step: Some("password".to_string()),
                 error: None,
-            })
-        }
-        Err(e) => {
-            log::warn!("QR poll auth check failed: {}", e);
-            Ok(AuthResult {
-                success: false,
-                next_step: Some("waiting".to_string()),
-                error: None,
-            })
-        }
+            }),
+            // Telegram issued a new token instead: the shown code is stale.
+            QrLoginStep::Show(_) => Ok(waiting("qr_expired")),
+        };
     }
+
+    if unix_now() >= i64::from(pending.expires) {
+        // The phone can no longer accept this code. The next export either
+        // signs in (if an acceptance update was missed) or gives a fresh code.
+        return Ok(waiting("qr_expired"));
+    }
+
+    Ok(waiting("waiting"))
 }

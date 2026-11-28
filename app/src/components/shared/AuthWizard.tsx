@@ -205,6 +205,11 @@ export function AuthWizard({ onLogin }: { onLogin: () => void }) {
                 onLogin();
                 return;
             }
+            if (url === "__password__") {
+                setQrUrl(null);
+                setStep("password");
+                return;
+            }
 
             setQrUrl(url);
             setQrPolling(true);
@@ -239,6 +244,13 @@ export function AuthWizard({ onLogin }: { onLogin: () => void }) {
         qrPollRef.current = setInterval(async () => {
             try {
                 const pollResult = await invoke<{ success: boolean; next_step?: string }>("cmd_auth_qr_poll");
+                if (pollResult.next_step === "qr_expired") {
+                    // The shown code ran out: fetch a new one (this also finishes
+                    // a sign-in whose acceptance update was missed).
+                    setQrPolling(false);
+                    void handleQrLogin();
+                    return;
+                }
                 if (pollResult.success) {
                     setQrPolling(false);
                     if (pollResult.next_step === "password") {
