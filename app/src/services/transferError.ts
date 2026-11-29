@@ -10,6 +10,7 @@ const reasons: [RegExp, string][] = [
   [/AUTH_KEY_UNREGISTERED|SESSION_REVOKED|SESSION_EXPIRED|USER_DEACTIVATED/, 'activity.category_signed_out'],
   [/CHANNEL_PRIVATE|CHANNEL_INVALID|CHAT_WRITE_FORBIDDEN|CHAT_ADMIN_REQUIRED|PEER_ID_INVALID/, 'activity.category_folder_access'],
   [/FLOOD_WAIT|Telegram cooling down/i, 'activity.category_rate_limit'],
+  [/read 0 bytes|IO failed|request error: read|connection (reset|closed|aborted)|timed out|broken pipe|unexpected eof/i, 'activity.category_network'],
   [/passphrase required|credentials required|VAULT_LOCKED|KEY_REQUIRED/i, 'activity.category_unlock'],
   [/save this (upload|download) for background recovery/i, 'activity.category_persistence'],
   [/Wi-Fi/i, 'offlinePacks.waiting_wifi'],

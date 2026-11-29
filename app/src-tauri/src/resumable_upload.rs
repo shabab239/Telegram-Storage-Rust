@@ -91,6 +91,29 @@ impl<S: PartSink> PartSink for PacedSink<S> {
     }
 }
 
+/// Tries per part before the upload fails (and the queue retries it later).
+const PART_RETRIES: usize = 6;
+
+/// Errors from a dropped or stalled connection, worth sending again.
+pub fn is_transient(error: &str) -> bool {
+    let lower = error.to_lowercase();
+    [
+        "read 0 bytes",
+        "io failed",
+        "dropped",
+        "connection",
+        "timed out",
+        "timeout",
+        "reset by peer",
+        "broken pipe",
+        "unexpected eof",
+        "rpc error 500",
+        "rpc error -503",
+    ]
+    .iter()
+    .any(|needle| lower.contains(needle))
+}
+
 /// Sends parts round-robin over the given connections (see `upload_lanes`).
 pub struct TelegramSink(pub Vec<grammers_client::Client>);
 
@@ -102,20 +125,32 @@ impl PartSink for TelegramSink {
         total_parts: i32,
         bytes: Vec<u8>,
     ) -> Result<(), String> {
-        let client = &self.0[part as usize % self.0.len()];
-        let stored = client
-            .invoke(&grammers_tl_types::functions::upload::SaveBigFilePart {
-                file_id,
-                file_part: part,
-                file_total_parts: total_parts,
-                bytes,
-            })
-            .await
-            .map_err(crate::commands::utils::map_error)?;
-        if stored {
-            Ok(())
-        } else {
-            Err("Telegram did not store an uploaded file part".to_string())
+        let request = grammers_tl_types::functions::upload::SaveBigFilePart {
+            file_id,
+            file_part: part,
+            file_total_parts: total_parts,
+            bytes,
+        };
+        // Telegram sometimes closes a connection under load ("read 0 bytes").
+        // Every request in flight on it fails at once, so a part is retried
+        // on the next connection with a growing wait instead of failing the
+        // whole upload.
+        let mut attempt = 0usize;
+        loop {
+            let client = &self.0[(part as usize + attempt) % self.0.len()];
+            match client.invoke(&request).await {
+                Ok(true) => return Ok(()),
+                Ok(false) => return Err("Telegram did not store an uploaded file part".to_string()),
+                Err(error) => {
+                    let message = crate::commands::utils::map_error(error);
+                    if attempt >= PART_RETRIES || !is_transient(&message) {
+                        return Err(message);
+                    }
+                    log::warn!("Upload part {part} failed ({message}); retrying");
+                    tokio::time::sleep(std::time::Duration::from_millis(500 << attempt.min(5))).await;
+                    attempt += 1;
+                }
+            }
         }
     }
 }

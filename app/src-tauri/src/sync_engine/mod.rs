@@ -966,7 +966,7 @@ fn remote_file_from_message(message: &grammers_client::types::Message) -> Option
     };
     Some(RemoteFile {
         message_id: message.id(),
-        caption: message.text().to_string(),
+        caption: crate::caption_meta::visible_text(message.text()).to_string(),
         document_name,
         media_id,
         file_size: media_size(&media),

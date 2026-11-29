@@ -468,7 +468,9 @@ impl CryptoState {
 
     fn new_unique_handle<T>(existing: &HashMap<u64, T>) -> u64 {
         loop {
-            let candidate = crate::crypto::random::random_u64();
+            // Handles reach the interface as JSON numbers, which are exact
+            // only up to 2^53; a larger one comes back as a different value.
+            let candidate = crate::crypto::random::random_u64() & ((1 << 53) - 1);
             if candidate != 0 && !existing.contains_key(&candidate) {
                 return candidate;
             }

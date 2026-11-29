@@ -418,7 +418,8 @@ async fn resolve_remote_envelope_with_probe(
         folder: folder_id,
         message: message_id,
         document: document.id(),
-        ciphertext_size: media_size(media),
+        // A split file's envelope spans all of its pieces.
+        ciphertext_size: crate::caption_meta::stored_bytes(caption, media_size(media)),
     };
     let header = envelope_cache::resolve(account, &identity, probe).await?;
     registry_record_from_header(
@@ -1700,6 +1701,35 @@ pub(crate) async fn find_split_pieces(
         .collect()
 }
 
+/// Pieces of `group` an earlier attempt of this upload already published,
+/// by piece number. They are among the newest messages of the folder.
+async fn published_pieces(
+    client: &grammers_client::Client,
+    peer: &Peer,
+    group: &str,
+    count: u32,
+) -> std::collections::HashMap<u32, i32> {
+    let mut found = std::collections::HashMap::new();
+    let mut messages = client.iter_messages(peer).limit(500);
+    loop {
+        match messages.next().await {
+            Ok(Some(message)) => {
+                if let Some(split) = crate::caption_meta::CaptionMeta::parse(message.text()).split {
+                    if split.group == group && split.count == count && message.media().is_some() {
+                        found.entry(split.index).or_insert(message.id());
+                    }
+                }
+            }
+            Ok(None) => break,
+            Err(error) => {
+                log::warn!("Could not look for parts already uploaded: {error}");
+                break;
+            }
+        }
+    }
+    found
+}
+
 /// Lets `cmd_cancel_transfer` stop an upload for as long as it is running.
 struct UploadCancellation {
     transfer_id: String,
@@ -2796,7 +2826,6 @@ async fn cmd_upload_file_inner(
     // numbered pieces (see `caption_meta`) that download as one file again.
     let pieces = upload_pieces(&client, size).await?;
     let piece_count = pieces.len() as u32;
-    let split_group = (piece_count > 1).then(crate::caption_meta::new_group);
     // A piece of a video is not playable on its own; send pieces as files.
     let video_metadata = if piece_count > 1 { None } else { video_metadata };
     if piece_count > 1 {
@@ -2838,8 +2867,53 @@ async fn cmd_upload_file_inner(
     let respect_flood = net_config.should_respect_flood_wait();
     let folder_path = folder_path.as_deref().and_then(crate::caption_meta::clean_path);
 
+    // The pieces of one unchanged file share a group derived from it, so a
+    // retry after a failure keeps the pieces that were already published.
+    // A file whose pieces are all there was uploaded before: a new upload of
+    // it is a new copy with its own group.
+    let mut split_group: Option<String> = None;
+    let mut already_published = std::collections::HashMap::new();
+    if piece_count > 1 {
+        let stable = fingerprint.as_ref().map(|fingerprint| {
+            crate::caption_meta::stable_group(&format!(
+                "{}:{}:{:?}",
+                session_key(folder_id, source_path, "plain-split"),
+                fingerprint.bytes,
+                fingerprint.modified_ns
+            ))
+        });
+        if let Some(group) = stable {
+            let found = published_pieces(&client, &peer, &group, piece_count).await;
+            if found.len() < piece_count as usize {
+                if !found.is_empty() {
+                    log::info!(
+                        "Continuing {}: {} of {} parts are already in Telegram",
+                        file_name,
+                        found.len(),
+                        piece_count
+                    );
+                }
+                already_published = found;
+                split_group = Some(group);
+            }
+        }
+        if split_group.is_none() {
+            split_group = Some(crate::caption_meta::new_group());
+        }
+    }
+
     for (piece_index, (piece_offset, piece_len)) in pieces.iter().copied().enumerate() {
         let piece_number = piece_index as u32 + 1;
+        if let Some(message_id) = already_published.get(&piece_number).copied() {
+            bytes_counter.store(piece_offset + piece_len, std::sync::atomic::Ordering::Relaxed);
+            sent_counter.store(piece_offset + piece_len, std::sync::atomic::Ordering::Relaxed);
+            if piece_number == piece_count {
+                crate::file_inventory::changed(&transfer_account, folder_id, &[])?;
+                upload_reservation.commit();
+                return Ok(message_id.to_string());
+            }
+            continue;
+        }
         let piece_file_name = match split_group {
             Some(_) => crate::caption_meta::piece_name(&file_name, piece_number),
             None => file_name.clone(),
@@ -2922,6 +2996,7 @@ async fn cmd_upload_file_inner(
                     count: piece_count,
                     total: size,
                 }),
+                name: (file_name.len() <= 255).then(|| file_name.clone()),
             };
             let visible = if split_group.is_some() {
                 format!("{file_name}, part {piece_number} of {piece_count}")
@@ -3146,6 +3221,168 @@ pub(crate) fn vault_encryption_slot(
     })
 }
 
+/// Uploads an encrypted file's ciphertext as numbered pieces, in order, and
+/// returns the message holding the first piece, which begins with the header.
+/// Each piece uses every upload connection; a dropped part is sent again on
+/// another one. Captions say only "TDENC2", the part numbers and sizes, and
+/// the original name when metadata is not protected.
+#[allow(clippy::too_many_arguments)] // Carries the same upload state as the single-file path.
+async fn send_encrypted_pieces<R: tokio::io::AsyncRead + Unpin + Send>(
+    client: &grammers_client::Client,
+    state: &TelegramState,
+    net_config: &std::sync::Arc<NetworkConfig>,
+    transfer_account: &crate::workspace::AccountGuard,
+    app_handle: &tauri::AppHandle,
+    peer: &Peer,
+    reader: &mut R,
+    pieces: &[(u64, u64)],
+    ciphertext_size: u64,
+    remote_name: &str,
+    shown_name: Option<String>,
+    group: &str,
+    already_published: &std::collections::HashMap<u32, i32>,
+    // The first piece carries the envelope header; its progress record keeps
+    // that header until the whole file is published, so a retry continues
+    // the same envelope (same keys) and the published pieces stay valid.
+    first_piece: &ResumableUpload,
+    header: &[u8],
+    resumable_for_piece: impl Fn(u32) -> ResumableUpload,
+    cancel: &mut oneshot::Receiver<()>,
+    sent: std::sync::Arc<std::sync::atomic::AtomicU64>,
+) -> Result<Option<i32>, String> {
+    use tokio::io::AsyncReadExt;
+    let piece_count = pieces.len() as u32;
+    let max_retries = net_config.retry_attempts();
+    if already_published.len() == piece_count as usize {
+        return Ok(already_published.get(&1).copied());
+    }
+    let mut first_message: Option<i32> = None;
+    for (piece_index, (_, piece_len)) in pieces.iter().copied().enumerate() {
+        let piece_number = piece_index as u32 + 1;
+        let mut piece_reader = (&mut *reader).take(piece_len);
+        if let Some(message_id) = already_published.get(&piece_number).copied() {
+            // Already in Telegram: run its ciphertext through without sending.
+            let skipped = tokio::io::copy(&mut piece_reader, &mut tokio::io::sink())
+                .await
+                .map_err(|error| format!("Failed to read the source file: {error}"))?;
+            if skipped != piece_len {
+                return Err("Source file size changed during upload".to_string());
+            }
+            sent.fetch_add(piece_len, std::sync::atomic::Ordering::Relaxed);
+            log::info!("Encrypted part {piece_number} of {piece_count} is already in Telegram");
+            first_message.get_or_insert(message_id);
+            continue;
+        }
+        let piece_name = crate::caption_meta::piece_name(remote_name, piece_number);
+        let own_record;
+        let resumable = if piece_number == 1 {
+            first_piece
+        } else {
+            own_record = resumable_for_piece(piece_number);
+            &own_record
+        };
+        let lanes = crate::upload_lanes::clients(state, net_config, client).await;
+        let uploaded = match send_upload_stream(
+            client,
+            lanes,
+            Some(resumable),
+            &mut piece_reader,
+            piece_len,
+            piece_name,
+            (piece_number == 1).then_some(header),
+            cancel,
+            crate::traffic::Traffic {
+                network: net_config.clone(),
+                account: transfer_account.clone(),
+                direction: crate::traffic::Direction::Upload,
+            },
+            sent.clone(),
+        )
+        .await?
+        {
+            SentParts::Done { file, .. } => file,
+            SentParts::Cancelled => return Ok(None),
+            SentParts::Restart => {
+                return Err("The encrypted upload could not continue; try again".to_string())
+            }
+        };
+        let caption = crate::caption_meta::CaptionMeta {
+            path: None,
+            sha256: None,
+            split: Some(crate::caption_meta::SplitMarker {
+                group: group.to_string(),
+                index: piece_number,
+                count: piece_count,
+                total: ciphertext_size,
+            }),
+            name: shown_name.clone(),
+        }
+        .caption(crate::caption_meta::ENCRYPTED_CAPTION);
+        let message = InputMessage::new().text(caption).file(uploaded);
+        let mut last_err = String::new();
+        let mut published: Option<i32> = None;
+        for attempt in 0..=max_retries {
+            transfer_account.validate()?;
+            match client.send_message(peer, message.clone()).await {
+                Ok(sent_message) => {
+                    published = Some(sent_message.id());
+                    break;
+                }
+                Err(error) => {
+                    let err = map_error(error);
+                    log::warn!(
+                        "Encrypted part {piece_number} of {piece_count}, send attempt {}/{}: {}",
+                        attempt + 1,
+                        max_retries + 1,
+                        err
+                    );
+                    if parts_unusable(&err) {
+                        last_err = err;
+                        break;
+                    }
+                    if net_config.should_respect_flood_wait() && err.starts_with("FLOOD_WAIT_") {
+                        if let Ok(secs) = err.trim_start_matches("FLOOD_WAIT_").parse::<u64>() {
+                            wait_for_telegram_cooldown(app_handle, "Protected upload", secs.min(300))
+                                .await;
+                            last_err = err;
+                            continue;
+                        }
+                    }
+                    last_err = err;
+                    if attempt < max_retries {
+                        let delay = backoff_ms(
+                            attempt,
+                            net_config.retry_base_backoff_ms(),
+                            net_config.retry_max_backoff_ms(),
+                        );
+                        tokio::time::sleep(std::time::Duration::from_millis(delay)).await;
+                    }
+                }
+            }
+        }
+        let Some(message_id) = published else {
+            if parts_unusable(&last_err) {
+                // Telegram no longer holds these parts; the next attempt
+                // sends this piece again from its start.
+                let _ = resumable.discard().await;
+            }
+            return Err(format!(
+                "Encrypted part {piece_number} of {piece_count} failed after {} attempts: {}",
+                max_retries + 1,
+                last_err
+            ));
+        };
+        if piece_number > 1 {
+            if let Err(error) = resumable.discard().await {
+                log::warn!("Could not clear finished upload progress: {error}");
+            }
+        }
+        log::info!("Encrypted part {piece_number} of {piece_count} published as message {message_id}");
+        first_message.get_or_insert(message_id);
+    }
+    Ok(first_message)
+}
+
 /// Encrypted upload path: wraps the file with EncryptingReader, uploads TDENC2 bytes.
 #[allow(clippy::too_many_arguments)] // Carries the same state bundle as the upload command.
 async fn cmd_upload_file_encrypted(
@@ -3335,6 +3572,134 @@ async fn cmd_upload_file_encrypted(
         } else {
             vec![client.clone()]
         };
+        // Above Telegram's per-file limit the ciphertext is stored as
+        // numbered pieces that download and stream as one file again.
+        let pieces = upload_pieces(&client, ciphertext_size).await?;
+        if pieces.len() > 1 {
+            log::info!(
+                "Uploading protected {} as {} pieces",
+                remote_name,
+                pieces.len()
+            );
+            let fingerprint = SourceFingerprint::of(source_path).await?;
+            let uuid_hex: String = file_uuid.iter().map(|byte| format!("{byte:02x}")).collect();
+            // The group follows the envelope: a continued envelope finds the
+            // pieces an interrupted attempt already published.
+            let group = crate::caption_meta::stable_group(&uuid_hex);
+            let already_published = if continued {
+                published_pieces(&client, &peer, &group, pieces.len() as u32).await
+            } else {
+                std::collections::HashMap::new()
+            };
+            if !already_published.is_empty() {
+                log::info!(
+                    "Continuing protected upload: {} of {} parts are already in Telegram",
+                    already_published.len(),
+                    pieces.len()
+                );
+            }
+            let first_piece = match &resumable {
+                Some(resumable) => resumable,
+                None => return Err("A split upload needs upload progress tracking".to_string()),
+            };
+            let shown_name = (!protect_metadata)
+                .then(|| {
+                    source_path
+                        .file_name()
+                        .and_then(|name| name.to_str())
+                        .map(str::to_string)
+                })
+                .flatten()
+                .filter(|name| name.len() <= 255);
+            let first_message = send_encrypted_pieces(
+                &client,
+                &state,
+                net_config.inner(),
+                &transfer_account,
+                &app_handle,
+                &peer,
+                &mut encrypting_reader,
+                &pieces,
+                ciphertext_size,
+                &remote_name,
+                shown_name,
+                &group,
+                &already_published,
+                first_piece,
+                &header_bytes_for_registry,
+                |piece| {
+                    ResumableUpload::new(
+                        &transfer_account,
+                        session_key(
+                            folder_id,
+                            source_path,
+                            &format!("protected-piece:{uuid_hex}:{piece}"),
+                        ),
+                        fingerprint.clone(),
+                    )
+                },
+                &mut cancel_rx,
+                sent_counter.clone(),
+            )
+            .await?;
+            let Some(message_id) = first_message else {
+                log::info!("Aborting encrypted upload for transfer ID: {}", tid);
+                state.cancelled_transfers.write().await.remove(&tid);
+                return Err("Transfer cancelled".to_string());
+            };
+            if let Some(resumable) = &resumable {
+                let _ = resumable.discard().await;
+            }
+            crate::file_inventory::changed(&transfer_account, folder_id, &[])?;
+            bandwidth_reservation.commit();
+            if !tid.is_empty() {
+                let _ = app_handle.emit(
+                    "upload-progress",
+                    ProgressPayload {
+                        id: tid.clone(),
+                        percent: 100,
+                        uploaded_bytes: plaintext_size,
+                        total_bytes: plaintext_size,
+                        speed_bytes_per_sec: 0,
+                    },
+                );
+            }
+            let record = EncryptedFileRecord {
+                folder_key: folder_id
+                    .map(|id| id.to_string())
+                    .unwrap_or_else(|| "home".to_string()),
+                message_id,
+                file_uuid: file_uuid.to_vec(),
+                envelope_version: policy::FORMAT_VERSION,
+                cipher_suite: policy::CIPHER_SUITE_XCHACHA20_POLY1305,
+                ciphertext_size,
+                plaintext_size: Some(plaintext_size),
+                remote_name: remote_name.clone(),
+                key_profile_id: Some(protection_mode.registry_name().to_string()),
+                protection_mode: protection_mode.registry_name().to_string(),
+                metadata_protected: protect_metadata,
+                header_sha256: Some(Sha256::digest(&header_bytes_for_registry).to_vec()),
+                header_blob: Some(header_bytes_for_registry.clone()),
+                record_state: EncryptedFileState::Active,
+                reconciliation_state: "ok".to_string(),
+                created_at: crate::app_time::unix_seconds(),
+                last_verified_at: None,
+            };
+            if let Err(error) =
+                crate::db::with_connection(db_pool.inner().clone(), move |connection| {
+                    upsert_encrypted_file(connection, &record).map_err(|error| error.to_string())
+                })
+                .await
+            {
+                log::error!(
+                    "Encrypted upload {} succeeded as message {}, but registry reconciliation is required: {}",
+                    remote_name,
+                    message_id,
+                    error
+                );
+            }
+            return Ok(message_id.to_string());
+        }
         let (uploaded_file, resumed) = match send_upload_stream(
             &client,
             lanes,
@@ -3630,7 +3995,17 @@ pub async fn cmd_rename_file(
             id: message_id,
             no_webpage: false,
             invert_media: false,
-            message: Some(new_name.clone()),
+            // Keep our marker (subfolder, checksum, split piece) after the new name.
+            message: Some({
+                let mut meta = crate::caption_meta::CaptionMeta::parse(message.text());
+                if meta.split.is_some() {
+                    // A split file shows the name kept in the marker.
+                    meta.name = Some(new_name.clone());
+                    meta.caption(crate::caption_meta::visible_text(message.text()))
+                } else {
+                    meta.caption(&new_name)
+                }
+            }),
             media: None,
             reply_markup: None,
             entities: None,
@@ -4270,14 +4645,33 @@ async fn cmd_download_encrypted_file(
         .media()
         .ok_or_else(|| "No media in message".to_string())?;
 
-    let ciphertext_size = match &media {
-        Media::Document(d) => d.size() as u64,
-        _ => {
-            return Err("Encrypted file must be a document".to_string());
-        }
+    if !matches!(&media, Media::Document(_)) {
+        return Err("Encrypted file must be a document".to_string());
+    }
+    // An encrypted file over Telegram's limit is stored as numbered pieces
+    // whose bytes, in order, are one envelope.
+    let caption = crate::caption_meta::CaptionMeta::parse(msg.text());
+    let piece_media: Vec<Media> = match &caption.split {
+        Some(split) => find_split_pieces(&client, &peer, message_id, split)
+            .await?
+            .into_iter()
+            .map(|(media, _)| media)
+            .collect(),
+        None => vec![media.clone()],
     };
+    let ciphertext_size: u64 = piece_media.iter().map(media_size).sum();
+    if let Some(split) = &caption.split {
+        if split.total != ciphertext_size {
+            return Err(format!(
+                "[SPLIT_INCOMPLETE] The parts of this file add up to {} bytes, not {}",
+                ciphertext_size, split.total
+            ));
+        }
+    }
     let remote_name = match &media {
-        Media::Document(document) => document.name().to_string(),
+        Media::Document(document) => {
+            crate::caption_meta::original_name(document.name()).to_string()
+        }
         _ => "encrypted.tdenc".to_string(),
     };
 
@@ -4298,7 +4692,6 @@ async fn cmd_download_encrypted_file(
         );
     }
 
-    let mut download_iter = client.iter_download(&media);
     let mut downloaded_ciphertext = 0u64;
     let mut header_bytes = Vec::with_capacity(policy::MAX_HEADER_LENGTH);
     let mut expected_header_length: Option<usize> = None;
@@ -4335,13 +4728,51 @@ async fn cmd_download_encrypted_file(
     let mut plaintext_written = 0u64;
     let mut decoded_metadata: Option<DecodedProtectedFileMetadata> = None;
     let mut chunk_retry_budget = net_config.retry_attempts();
-    let mut chunks_received: i32 = 0;
 
-    while let Some(chunk) = download_iter.next().await.transpose() {
+    let lanes = crate::upload_lanes::clients(&state, net_config.inner(), &client).await;
+    for piece in &piece_media {
+    // Large pieces arrive over several connections at once, in order (see
+    // `parallel_download`); the decryptor still sees one ordered stream.
+    let mut parallel = None;
+    if media_size(piece) >= RESUMABLE_FROM_BYTES {
+        use grammers_client::types::Downloadable;
+        if let Some(location) = piece.to_raw_input_location() {
+            parallel = Some(crate::parallel_download::ParallelChunks::new(
+                lanes.clone(),
+                location,
+                media_size(piece),
+                net_config.retry_attempts(),
+            ));
+        }
+    }
+    let mut download_iter = client.iter_download(piece);
+    let mut chunks_received: i32 = 0;
+    loop {
         if state.cancelled_transfers.read().await.contains(&tid) {
             state.cancelled_transfers.write().await.remove(&tid);
             return Err("Transfer cancelled".to_string());
         }
+        let chunk = if let Some(chunks) = parallel.as_mut() {
+            use crate::parallel_download::ParallelError;
+            match chunks.next_chunk().await {
+                None => break,
+                Some(Ok(bytes)) => Ok(bytes),
+                Some(Err(ParallelError::Unsupported(reason))) => {
+                    // Nothing was handed out yet: one connection instead.
+                    log::info!("Parallel download not available ({reason}); using one connection");
+                    parallel = None;
+                    continue;
+                }
+                Some(Err(ParallelError::Failed(error))) => {
+                    return Err(format!("Download chunk error: {error}"))
+                }
+            }
+        } else {
+            match download_iter.next().await.transpose() {
+                None => break,
+                Some(chunk) => chunk,
+            }
+        };
         // A dropped connection retries the same chunk, as plain downloads do.
         // Nothing has been fed to the decryptor for a failed chunk, so the
         // authenticated stream continues from exactly where it stopped.
@@ -4368,7 +4799,7 @@ async fn cmd_download_encrypted_file(
                     tokio::time::sleep(std::time::Duration::from_millis(delay)).await;
                     // The iterator is spent after an error and would report
                     // end of stream. Resume after the chunks already decrypted.
-                    download_iter = client.iter_download(&media).skip_chunks(chunks_received);
+                    download_iter = client.iter_download(piece).skip_chunks(chunks_received);
                     continue;
                 }
                 return Err(format!("Download chunk error: {}", error));
@@ -4535,6 +4966,7 @@ async fn cmd_download_encrypted_file(
                 },
             );
         }
+    }
     }
 
     if downloaded_ciphertext != ciphertext_size {
@@ -4842,12 +5274,8 @@ impl<'a> InventoryMetadataReader<'a> {
                     let doc_name = d.name().to_string();
                     // Prefer the message caption (set by rename via EditMessage) over the
                     // document's built-in filename attribute, so renames persist across refreshes.
-                    let caption = msg.text();
-                    let display_name = if caption.is_empty() {
-                        doc_name.clone()
-                    } else {
-                        caption.to_string()
-                    };
+                    let display_name =
+                        crate::caption_meta::display_name(msg.text(), &doc_name);
                     let m = d.mime_type().map(|s| s.to_string());
                     // Extension always from the original document name for correct file-type icon
                     let e = std::path::Path::new(&doc_name)
@@ -4867,9 +5295,7 @@ impl<'a> InventoryMetadataReader<'a> {
             let file_id_i64 = msg.id() as i64;
             let msg_id_i32 = msg.id();
             let suspected_tdenc2 = name == "TDENC2"
-                || remote_document_name
-                    .to_ascii_lowercase()
-                    .ends_with(".tdenc");
+                || crate::caption_meta::starts_envelope(&remote_document_name, msg.text());
             let mut probe_failed = false;
             #[cfg(not(any(target_os = "android", target_os = "ios")))]
             let mut probe_deferred = false;
@@ -4970,6 +5396,13 @@ impl<'a> InventoryMetadataReader<'a> {
                 ext = None;
             }
             let caption = crate::caption_meta::CaptionMeta::parse(msg.text());
+            // The pieces of an encrypted file group under its decrypted size.
+            let split = caption.split.map(|mut split| {
+                if encrypted_info.is_some() {
+                    split.total = size;
+                }
+                split
+            });
             Ok(Some(FileMetadata {
                 id: file_id_i64,
                 folder_id,
@@ -4984,7 +5417,7 @@ impl<'a> InventoryMetadataReader<'a> {
                 is_pinned,
                 folder_path: caption.path,
                 sha256: caption.sha256,
-                split: caption.split,
+                split,
             }))
         } else {
             Ok(None)

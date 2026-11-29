@@ -12,14 +12,6 @@ use crate::caption_meta::{clean_path, CaptionMeta};
 use crate::commands::utils::resolve_peer;
 use crate::TelegramState;
 
-/// Caption text without our marker line.
-fn visible_caption(text: &str) -> String {
-    match text.rfind("[ts:") {
-        Some(start) => text[..start].trim_end().to_string(),
-        None => text.to_string(),
-    }
-}
-
 /// Moves files into a subfolder (or back to the top with `path` empty) by
 /// rewriting the marker in their captions. Returns how many were moved.
 #[tauri::command]
@@ -59,7 +51,7 @@ pub async fn cmd_set_file_path(
                 continue;
             }
             meta.path = target.clone();
-            let caption = meta.caption(&visible_caption(&text));
+            let caption = meta.caption(crate::caption_meta::visible_text(&text));
             client
                 .edit_message(&peer, message.id(), InputMessage::new().text(caption))
                 .await

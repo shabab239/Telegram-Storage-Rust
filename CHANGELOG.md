@@ -1,5 +1,24 @@
 # Changelog
 
+## 1.2.1
+
+Big uploads are reliable now.
+
+### Fixed
+
+- A dropped connection no longer fails a big upload: the failed piece is sent again on another connection.
+- Big files upload one at a time, so several large uploads no longer starve each other.
+- Split files keep their full original name instead of a shortened one, and captions no longer show internal markers.
+- An interrupted split upload (plain or protected) continues where it stopped instead of starting over, and parts already sent are reused, not left behind in Telegram.
+- Passphrase-protected uploads could fail at once with "Passphrase prompt expired".
+- Playing a large protected file could crash the app.
+
+### New
+
+- Protected (encrypted) files over 2 GB are split into parts like plain files.
+- Protected downloads use several Telegram connections and are faster.
+- Cancel button on the vault unlock step of a protected upload.
+
 ## 1.2.0
 
 New look and a long list of features.

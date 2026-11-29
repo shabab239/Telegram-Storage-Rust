@@ -43,6 +43,7 @@ export default function UploadProtectionDialog({ count, protectionMode, protectO
         {requiresVault ? <EncryptionSettingsSection vaultOnly /> : readiness}
         {requiresVault && ['ready', 'blocked', 'disabled'].includes(encryption.capabilityState) && !uploadReady && readiness}
         <div className="sticky bottom-0 mt-5 flex flex-wrap justify-end gap-2 border-t border-app-border-subtle bg-app-surface pt-4">
+            <button type="button" onClick={() => { if (isCurrent()) onFinish(null); }} className="quiet-control min-h-11 px-4 text-sm">{i18n.t('common.cancel')}</button>
             <button type="button" disabled={!canContinue} onClick={() => void chooseProtect()} className="min-h-11 rounded-lg bg-app-accent px-4 text-sm font-semibold text-app-accent-contrast disabled:opacity-40">{i18n.t('auth.continue')}</button>
         </div>
     </> : <>

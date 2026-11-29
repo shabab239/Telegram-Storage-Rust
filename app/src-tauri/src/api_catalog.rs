@@ -73,11 +73,7 @@ pub fn file_from_message(message: &Message, folder_id: Option<i64>) -> Option<Ap
         Media::Document(document) => {
             let document_name = document.name().to_string();
             // A rename is stored as the message caption.
-            let name = if caption.is_empty() {
-                document_name.clone()
-            } else {
-                caption.to_string()
-            };
+            let name = crate::caption_meta::display_name(caption, &document_name);
             (
                 name,
                 document.mime_type().map(str::to_string),

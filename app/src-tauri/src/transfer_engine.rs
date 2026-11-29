@@ -1730,10 +1730,26 @@ pub(crate) async fn claim_ready_jobs(
         .collect();
     candidates
         .sort_unstable_by(|(left, _), (right, _)| left.queue_order().cmp(&right.queue_order()));
+    // Big uploads already spread over every upload connection, so running
+    // two at once only doubles what is in flight (and what a dropped
+    // connection takes down) without adding speed. One at a time; small
+    // files still run alongside.
+    let is_big = |job: &TransferJob| {
+        job.direction == TransferDirection::Upload && job.total_bytes >= BIG_UPLOAD_BYTES
+    };
+    let mut big_upload_busy = active.iter().any(|(id, direction)| {
+        *direction == TransferDirection::Upload && jobs.get(id).is_some_and(|job| is_big(job))
+    });
     let mut selected = Vec::new();
     for (job, ready) in candidates {
         if uploads == 0 && downloads == 0 {
             break;
+        }
+        if ready && is_big(job) {
+            if big_upload_busy {
+                continue;
+            }
+            big_upload_busy = true;
         }
         let slots = match job.direction {
             TransferDirection::Upload => &mut uploads,
@@ -1862,6 +1878,9 @@ pub(crate) fn apply_failure(job: &mut TransferJob, error: String, now: i64) {
     job.error = Some(error);
 }
 
+/// Uploads at least this large use the extra connections (see `upload_lanes`).
+const BIG_UPLOAD_BYTES: u64 = 10 * 1024 * 1024;
+
 fn classify_failure(error: &str) -> TransferErrorCategory {
     let lower = error.to_lowercase();
     if error.contains("ACCOUNT_") {
@@ -1894,6 +1913,7 @@ fn classify_failure(error: &str) -> TransferErrorCategory {
         || lower.contains("early eof")
         || lower.contains("temporarily unavailable")
         || lower.contains("client not connected")
+        || crate::resumable_upload::is_transient(error)
     {
         TransferErrorCategory::Network
     } else {

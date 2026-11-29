@@ -576,17 +576,17 @@ where
         } else {
             0
         };
-    let download = slice_media_chunks(
+    let download = Box::pin(slice_media_chunks(
         source(body_start),
         (body_start % 524_288) as usize,
         ciphertext_length,
         "Encrypted media",
-    );
+    ));
     let chunk_size = header.core.chunk_size;
     let plaintext_size = record.plaintext_size;
     let stream = async_stream::stream! {
         use futures::StreamExt;
-        futures::pin_mut!(download);
+        let mut download = download;
         // At most one authenticated record plus one 64 KiB download fragment.
         // The TDENC2 format's existing maximum record size stays unchanged.
         let mut buffer = bytes::BytesMut::new();
@@ -792,14 +792,7 @@ async fn stream_media(
                     .body("The protected-media credential expired; unlock and retry")
             }
         };
-        return build_encrypted_media_response(
-            &client,
-            &media,
-            &req,
-            record,
-            &key,
-            &account,
-            ProtectedStreamAccess {
+        let access = ProtectedStreamAccess {
                 bandwidth: req
                     .app_data::<web::Data<Arc<crate::bandwidth::BandwidthManager>>>()
                     .expect("Shared bandwidth accounting")
@@ -813,7 +806,43 @@ async fn stream_media(
                 account: account.clone(),
                 state: crypto_state.get_ref().clone(),
                 credential,
-            },
+        };
+        // An encrypted file stored in pieces is one envelope across them.
+        if let Some(split) = crate::caption_meta::CaptionMeta::parse(message.text()).split {
+            let peer = match resolve_peer(&client, folder_id, &data.peer_cache).await {
+                Ok(peer) => peer,
+                Err(error) => return HttpResponse::BadRequest().body(error),
+            };
+            let pieces = match crate::commands::fs::find_split_pieces(
+                &client, &peer, message_id, &split,
+            )
+            .await
+            {
+                Ok(pieces) => pieces,
+                Err(error) => return HttpResponse::NotFound().body(error),
+            };
+            let sized: Vec<(Media, u64)> = pieces
+                .into_iter()
+                .map(|(media, _)| {
+                    let size = media_size(&media);
+                    (media, size)
+                })
+                .collect();
+            let stream_client = client.clone();
+            return build_encrypted_media_response_from_source(
+                &req,
+                record,
+                &key,
+                &account,
+                access,
+                // Boxed: the decrypting stream nests several layers, and
+                // keeping this one inline overflowed a server thread's stack.
+                move |start| Box::pin(split_media_chunks(stream_client, sized, start)),
+            )
+            .await;
+        }
+        return build_encrypted_media_response(
+            &client, &media, &req, record, &key, &account, access,
         )
         .await;
     }
@@ -849,13 +878,15 @@ async fn stream_media(
                 (media, size)
             })
             .collect();
-        let name = crate::caption_meta::original_name(
-            match &media {
-                Media::Document(document) => document.name(),
-                _ => "",
-            },
-        )
-        .to_string();
+        let name = crate::caption_meta::CaptionMeta::parse(message.text())
+            .name
+            .unwrap_or_else(|| {
+                crate::caption_meta::original_name(match &media {
+                    Media::Document(document) => document.name(),
+                    _ => "",
+                })
+                .to_string()
+            });
         let mime = mime_from_name(&name).unwrap_or_else(|| mime_type_from_media(&media));
         let stream_client = client.clone();
         return build_media_response_from_source(
@@ -908,8 +939,7 @@ fn split_media_chunks(
                 offset += size;
                 continue;
             }
-            let chunks = telegram_media_chunks(&client, &media, start.saturating_sub(offset));
-            futures::pin_mut!(chunks);
+            let mut chunks = Box::pin(telegram_media_chunks(&client, &media, start.saturating_sub(offset)));
             while let Some(chunk) = chunks.next().await {
                 let failed = chunk.is_err();
                 yield chunk;

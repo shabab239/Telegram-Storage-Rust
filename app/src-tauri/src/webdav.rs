@@ -539,12 +539,7 @@ impl TelegramDavFs {
                 Media::Photo(_) => "Photo.jpg".to_string(),
                 _ => continue,
             };
-            let caption = message.text();
-            let name = if caption.is_empty() {
-                remote_name
-            } else {
-                caption.to_string()
-            };
+            let name = crate::caption_meta::display_name(message.text(), &remote_name);
             let timestamp = message.date().timestamp().max(0) as u64;
             raw_files.push((
                 message.id(),

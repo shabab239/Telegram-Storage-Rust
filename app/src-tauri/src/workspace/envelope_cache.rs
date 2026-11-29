@@ -23,7 +23,7 @@ struct CachedHeader {
 }
 
 pub fn suspected_envelope(document_name: &str, caption: &str) -> bool {
-    caption == "TDENC2" || document_name.to_ascii_lowercase().ends_with(".tdenc")
+    crate::caption_meta::starts_envelope(document_name, caption)
 }
 
 pub fn validate_header(header: &[u8], ciphertext_size: u64) -> Result<(), String> {

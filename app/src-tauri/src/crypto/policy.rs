@@ -83,8 +83,10 @@ pub const ARGON2_OUTPUT_LENGTH: usize = 32; // 256-bit output
 /// Telegram's approximate 2 GiB file size limit.
 pub const TELEGRAM_MAX_FILE_SIZE: u64 = 2_000_000_000;
 
-/// Maximum ciphertext size after encryption (must stay under Telegram limit).
-pub const MAX_CIPHERTEXT_SIZE: u64 = TELEGRAM_MAX_FILE_SIZE;
+/// Maximum size of one encrypted file. Above Telegram's per-file limit the
+/// ciphertext is stored as numbered pieces (see `caption_meta`), so this only
+/// bounds what one envelope may describe: 1 TiB.
+pub const MAX_CIPHERTEXT_SIZE: u64 = 1 << 40;
 
 /// Key slot kinds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

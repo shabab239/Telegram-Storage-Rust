@@ -42,6 +42,10 @@ pub struct CaptionMeta {
     /// SHA-256 of the bytes stored in this message, lowercase hex.
     pub sha256: Option<String>,
     pub split: Option<SplitMarker>,
+    /// Original file name. Telegram rewrites document names (spaces and
+    /// brackets become underscores, long names are cut, which can drop the
+    /// extension), so the name the user had is kept here.
+    pub name: Option<String>,
 }
 
 const OPEN: &str = "[ts:";
@@ -95,7 +99,7 @@ pub fn clean_path(path: &str) -> Option<String> {
 
 impl CaptionMeta {
     pub fn is_empty(&self) -> bool {
-        self.path.is_none() && self.sha256.is_none() && self.split.is_none()
+        self.path.is_none() && self.sha256.is_none() && self.split.is_none() && self.name.is_none()
     }
 
     /// Reads the marker from a caption. Captions without one give an empty value.
@@ -115,6 +119,9 @@ impl CaptionMeta {
             let value = decode(value);
             match key {
                 "path" => meta.path = clean_path(&value),
+                "name" if !value.trim().is_empty() && !value.contains(['/', '\\']) => {
+                    meta.name = Some(value)
+                }
                 "sha256" if value.len() == 64 && value.bytes().all(|b| b.is_ascii_hexdigit()) => {
                     meta.sha256 = Some(value.to_ascii_lowercase())
                 }
@@ -153,6 +160,9 @@ impl CaptionMeta {
         if let Some(sha) = &self.sha256 {
             pairs.push(format!("sha256={sha}"));
         }
+        if let Some(name) = &self.name {
+            pairs.push(format!("name={}", encode(name)));
+        }
         if let Some(split) = &self.split {
             pairs.push(format!(
                 "split={}/{}/{}/{}",
@@ -175,6 +185,31 @@ impl CaptionMeta {
     }
 }
 
+/// The caption without our marker line: what a person wrote or renamed to.
+pub fn visible_text(text: &str) -> &str {
+    match text.rfind(OPEN) {
+        Some(start) if text[start..].contains(']') => text[..start].trim_end(),
+        _ => text,
+    }
+}
+
+/// Name to show for a document message. A rename is stored as the caption;
+/// pieces of a split file keep their piece name (`Movie.mkv.001`) so the
+/// interface can group them, and a caption with only our marker is no name.
+pub fn display_name(caption: &str, document_name: &str) -> String {
+    let meta = CaptionMeta::parse(caption);
+    let visible = visible_text(caption);
+    match (meta.split.is_some(), visible.trim().is_empty(), meta.name) {
+        // Pieces show under the original name; the interface groups them.
+        (true, _, Some(name)) => name,
+        (true, _, None) => document_name.to_string(),
+        // A rename is the visible caption.
+        (false, false, _) => visible.to_string(),
+        (false, true, Some(name)) => name,
+        (false, true, None) => document_name.to_string(),
+    }
+}
+
 /// `Movie.mkv` piece 2 -> `Movie.mkv.002` (7-Zip split naming, so other tools can join them).
 pub fn piece_name(name: &str, index: u32) -> String {
     format!("{name}.{index:03}")
@@ -186,6 +221,54 @@ pub fn original_name(piece: &str) -> &str {
         Some((stem, digits)) if digits.len() == 3 && digits.bytes().all(|b| b.is_ascii_digit()) => stem,
         _ => piece,
     }
+}
+
+/// Bytes of the whole stored file a message stands for: every piece of a
+/// split file, or the message's own media.
+pub fn stored_bytes(caption: &str, media_bytes: u64) -> u64 {
+    match CaptionMeta::parse(caption).split {
+        Some(split) => split.total,
+        None => media_bytes,
+    }
+}
+
+/// Visible caption of the pieces of an encrypted file.
+pub const ENCRYPTED_CAPTION: &str = "TDENC2";
+
+/// Whether a message may hold the start of an encrypted file: a whole one,
+/// or the first piece of a split one. Later pieces carry no header.
+pub fn starts_envelope(document_name: &str, caption: &str) -> bool {
+    match CaptionMeta::parse(caption).split {
+        Some(split) => {
+            split.index == 1
+                && (visible_text(caption) == ENCRYPTED_CAPTION
+                    || original_name(document_name)
+                        .to_ascii_lowercase()
+                        .ends_with(".tdenc"))
+        }
+        None => {
+            caption == ENCRYPTED_CAPTION || document_name.to_ascii_lowercase().ends_with(".tdenc")
+        }
+    }
+}
+
+/// A split group derived from `seed`, so a retried upload of the same file
+/// finds the pieces an earlier attempt already published.
+pub fn stable_group(seed: &str) -> String {
+    use std::hash::{Hash, Hasher};
+    const ALPHABET: &[u8] = b"abcdefghijklmnopqrstuvwxyz0123456789";
+    let mut out = String::with_capacity(12);
+    for round in 0u8..2 {
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        round.hash(&mut hasher);
+        seed.hash(&mut hasher);
+        let mut value = hasher.finish();
+        for _ in 0..6 {
+            out.push(ALPHABET[(value % ALPHABET.len() as u64) as usize] as char);
+            value /= ALPHABET.len() as u64;
+        }
+    }
+    out
 }
 
 /// A short random identifier for a split group.
@@ -211,10 +294,34 @@ mod tests {
                 count: 3,
                 total: 2_557_979_203,
             }),
+            name: Some("Godzilla Minus One [Multi Audio].mkv".into()),
         };
         let caption = meta.caption("Godzilla.mkv, part 2 of 3");
         assert!(caption.starts_with("Godzilla.mkv, part 2 of 3\n[ts:"));
         assert_eq!(CaptionMeta::parse(&caption), meta);
+    }
+
+    #[test]
+    fn encrypted_pieces_start_an_envelope_only_in_the_first_piece() {
+        let piece = |index| {
+            CaptionMeta {
+                split: Some(SplitMarker {
+                    group: "g1".into(),
+                    index,
+                    count: 2,
+                    total: 2_600_000_000,
+                }),
+                ..CaptionMeta::default()
+            }
+            .caption(ENCRYPTED_CAPTION)
+        };
+        assert!(starts_envelope("tdrive_x.tdenc.001", &piece(1)));
+        assert!(!starts_envelope("tdrive_x.tdenc.002", &piece(2)));
+        assert_eq!(stored_bytes(&piece(1), 1_992_294_400), 2_600_000_000);
+        assert!(starts_envelope("tdrive_x.tdenc", "TDENC2"));
+        assert!(starts_envelope("anything", "TDENC2"));
+        assert!(!starts_envelope("Movie.mkv.001", "Movie.mkv, part 1 of 2"));
+        assert_eq!(stored_bytes("TDENC2", 42), 42);
     }
 
     #[test]
