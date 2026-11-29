@@ -3,6 +3,7 @@ import {useTranslation} from 'react-i18next';
 import { useRef, useState } from 'react';
 import { ArrowRight, FolderLock, HardDrive, ShieldCheck, X } from 'lucide-react';
 import { useModalFocus } from '../../../hooks/useModalFocus';
+import { Layer } from '../../ui/Layer';
 
 const introductionSteps = [
   { id: 'drive', icon: HardDrive, titleKey: 'drive_intro.drive_title', bodyKey: 'drive_intro.drive_body' },
@@ -26,7 +27,7 @@ export function DriveConceptTour({ onFinish, onOpenHelp }: DriveConceptTourProps
   const isLastStep = index === steps.length - 1;
 
   return (
-    <div className="fixed inset-0 z-[260] flex items-center justify-center bg-app-overlay p-4 backdrop-blur-sm">
+    <Layer><div className="fixed inset-0 z-[260] flex items-center justify-center bg-app-overlay p-4 backdrop-blur-sm">
       <div ref={panelRef} role="dialog" aria-modal="true" aria-labelledby="drive-tour-title" tabIndex={-1} className="quiet-raised w-[min(500px,calc(100vw-2rem))] overflow-hidden">
         <header className="flex items-center justify-between border-b border-app-border-subtle px-5 py-4"><span className="text-xs font-semibold uppercase tracking-wider text-app-accent">{t('drive_intro.progress', { current: index + 1, total: steps.length })}</span><button type="button" onClick={onFinish} className="quiet-control p-2 text-app-text-secondary" aria-label={t('drive_intro.skip')}><X className="h-4 w-4" /></button></header>
         <div className="p-6 text-center">
@@ -37,6 +38,6 @@ export function DriveConceptTour({ onFinish, onOpenHelp }: DriveConceptTourProps
         </div>
         <footer className="flex items-center justify-between border-t border-app-border-subtle px-5 py-4"><button type="button" onClick={onOpenHelp} className="quiet-control px-3 py-2 text-xs font-medium text-app-text-secondary">{t('drive_intro.help')}</button><button type="button" onClick={() => isLastStep ? onFinish() : setIndex(value => value + 1)} className="quiet-control flex items-center gap-2 bg-app-accent px-4 py-2 text-sm font-semibold text-app-accent-contrast">{isLastStep ? i18n.t('ui_copy.finish') : i18n.t("workspace.next")}<ArrowRight className="h-4 w-4 rtl:rotate-180" /></button></footer>
       </div>
-    </div>
+    </div></Layer>
   );
 }

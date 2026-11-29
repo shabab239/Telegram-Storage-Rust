@@ -11,6 +11,7 @@ import { CollectionsPanel } from './CollectionsPanel';
 import { MediaTimeline, WorkspaceThumbnail } from './MediaTimeline';
 import { PhotoSlideshow } from './PhotoSlideshow';
 import { mutatePlayback, toPlaybackFile } from '../../services/playbackHistory';
+import { Layer } from '../ui/Layer';
 
 const ContinueWatchingShelf = lazy(() => import('../desktop/playback/ContinueWatchingShelf').then(module => ({ default: module.ContinueWatchingShelf })));
 const OfflinePacksPanel = lazy(() => import('./OfflinePacksPanel').then(module => ({ default: module.OfflinePacksPanel })));
@@ -19,12 +20,14 @@ const StoragePanel = lazy(() => import('./StoragePanel').then(module => ({ defau
 const ActivityPanel = lazy(() => import('./ActivityPanel').then(module => ({ default: module.ActivityPanel })));
 const control = 'min-h-11 rounded-xl border border-telegram-border bg-telegram-surface px-3 text-sm';
 
-export interface WorkspaceHubProps { folders: TelegramFolder[]; initialKeys?: string[]; onClose: () => void; onOpen: (file: TelegramFile, orderedFiles?: TelegramFile[], localPath?: string) => void; onFolder: (id: number | null) => void }
+export type WorkspaceTab = 'library' | 'timeline' | 'watch' | 'offline' | 'cleanup' | 'activity' | 'storage';
 
-export function WorkspaceHub({ folders, initialKeys = [], onClose, onOpen, onFolder }: WorkspaceHubProps) {
+export interface WorkspaceHubProps { folders: TelegramFolder[]; initialKeys?: string[]; initialTab?: WorkspaceTab; onClose: () => void; onOpen: (file: TelegramFile, orderedFiles?: TelegramFile[], localPath?: string) => void; onFolder: (id: number | null) => void }
+
+export function WorkspaceHub({ folders, initialKeys = [], initialTab = 'library', onClose, onOpen, onFolder }: WorkspaceHubProps) {
     const { t } = useTranslation();
     const workspace = useWorkspace();
-    const [tab, setTab] = useState<'library' | 'timeline' | 'watch' | 'offline' | 'cleanup' | 'activity' | 'storage'>('library');
+    const [tab, setTab] = useState<WorkspaceTab>(initialTab);
     const [collection, setCollection] = useState<string | null>(null);
     const [query, setQuery] = useState('');
     const [filters, setFilters] = useState<FileSearchFilters>({ ...DEFAULT_SEARCH_FILTERS, scope: 'all' });
@@ -89,7 +92,7 @@ export function WorkspaceHub({ folders, initialKeys = [], onClose, onOpen, onFol
         await mutatePlayback(owner, { type: 'enqueue', files: media.map(file => toPlaybackFile(file)) });
     };
 
-    return <div className="fixed inset-0 z-40 overflow-y-auto bg-telegram-bg text-telegram-text" data-testid="workspace-hub">
+    return <Layer><div className="fixed inset-0 z-40 overflow-y-auto bg-telegram-bg text-telegram-text" data-testid="workspace-hub">
         <header className="sticky top-0 z-20 border-b border-telegram-border bg-telegram-bg/95 px-4 pt-[max(1rem,env(safe-area-inset-top))] backdrop-blur">
             <div className="mx-auto flex max-w-[1600px] flex-wrap items-center gap-3 pb-3"><button type="button" aria-label={t('workspace.back')} onClick={onClose} className="min-h-11 min-w-11 rounded-xl hover:bg-telegram-hover"><ArrowLeft className="mx-auto h-5 w-5" /></button><div className="min-w-0 flex-1"><h1 className="text-xl font-semibold">{t('workspace.title')}</h1><p className="mt-1 text-xs text-telegram-subtext">{t('workspace.subtitle')}</p></div><button type="button" disabled={!owner || workspace.indexing || busy} onClick={() => void perform(() => workspace.index([null, ...folders.map(folder => folder.id)]))} className={`${control} flex items-center gap-2 disabled:opacity-50`}><RefreshCw className={`h-4 w-4 ${workspace.indexing ? 'animate-spin' : ''}`} />{t(workspace.indexing ? 'workspace.scanning' : 'workspace.scan')}</button></div>
             <nav className="mx-auto flex max-w-[1600px] gap-1 overflow-x-auto" aria-label={t('workspace.views')}>{([['library', Library], ['timeline', Image], ['watch', Play], ['offline', Download], ['cleanup', Trash2], ['activity', Activity], ['storage', HardDrive]] as const).map(([value, Icon]) => <button key={value} type="button" aria-current={tab === value ? 'page' : undefined} onClick={() => setTab(value)} className={`flex min-h-12 shrink-0 items-center gap-2 border-b-2 px-4 text-sm ${tab === value ? 'border-telegram-primary text-telegram-primary' : 'border-transparent text-telegram-subtext'}`}><Icon className="h-4 w-4" />{t(`workspace.tabs.${value}`)}</button>)}</nav>
@@ -133,5 +136,5 @@ export function WorkspaceHub({ folders, initialKeys = [], onClose, onOpen, onFol
             </div>}
         </main>
         {slideshow && owner && <PhotoSlideshow ownerId={owner} files={slideshowFiles} initialKey={slideshow.key} autoPlay={slideshow.autoPlay} onClose={() => setSlideshow(null)} onFavorite={favorite} />}
-    </div>;
+    </div></Layer>;
 }

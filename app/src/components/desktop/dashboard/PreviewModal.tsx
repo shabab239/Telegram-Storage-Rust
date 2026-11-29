@@ -19,6 +19,7 @@ import {
     loadThumbnail,
 } from '../../../services/imagePreviewCache';
 import i18n from '../../../i18n';
+import { Layer } from '../../ui/Layer';
 
 const MAX_PREFETCH_BYTES = 25 * 1024 * 1024;
 const MIN_IMAGE_ZOOM = 0.25;
@@ -452,7 +453,7 @@ export function PreviewModal({
     }, [onClose, onNext, onPrev, imagePreview, zoomImageTo, fitImage, showActualImageSize, panImageBy]);
 
     return (
-        <div ref={viewerRef} role="dialog" aria-modal="true" aria-label={file.name} className="viewer-overlay fixed inset-0 z-[150] flex items-center justify-center p-4" onClick={onClose}>
+        <Layer><div ref={viewerRef} role="dialog" aria-modal="true" aria-label={file.name} className="viewer-overlay fixed inset-0 z-[150] flex items-center justify-center p-4" onClick={onClose}>
             <div className="relative flex max-h-screen w-full max-w-5xl flex-col items-center justify-center" onClick={(event) => event.stopPropagation()}>
                 <button
                     onClick={onPrev}
@@ -649,6 +650,6 @@ export function PreviewModal({
                     )}
                 </div>
             </div>
-        </div>
+        </div></Layer>
     );
 }

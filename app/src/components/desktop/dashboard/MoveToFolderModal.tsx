@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { TelegramFolder } from '../../../types';
 import { useRef } from 'react';
 import { useModalFocus } from '../../../hooks/useModalFocus';
+import { Layer } from '../../ui/Layer';
 
 interface MoveToFolderModalProps {
     folders: TelegramFolder[];
@@ -18,7 +19,7 @@ export function MoveToFolderModal({ folders, onClose, onSelect, activeFolderId, 
     useModalFocus(panelRef, onClose);
 
     return (
-        <div className="fixed inset-0 z-[100] flex items-center justify-center bg-app-overlay p-4 backdrop-blur-sm" onClick={onClose}>
+        <Layer><div className="fixed inset-0 z-[100] flex items-center justify-center bg-app-overlay p-4 backdrop-blur-sm" onClick={onClose}>
             <div ref={panelRef} role="dialog" aria-modal="true" aria-labelledby="move-to-folder-title" tabIndex={-1} className="quiet-raised flex max-h-[80vh] w-80 flex-col overflow-hidden" onClick={e => e.stopPropagation()}>
                 <div className="p-4 border-b border-telegram-border flex justify-between items-center">
                     <h3 id="move-to-folder-title" className="text-telegram-text font-medium truncate max-w-[220px]">
@@ -60,6 +61,6 @@ export function MoveToFolderModal({ folders, onClose, onSelect, activeFolderId, 
                     )}
                 </div>
             </div>
-        </div>
+        </div></Layer>
     )
 }

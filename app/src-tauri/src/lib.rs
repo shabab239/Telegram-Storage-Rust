@@ -83,6 +83,8 @@ mod traffic;
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 pub mod transfer_engine;
 pub mod upload_lanes;
+pub mod caption_meta;
+pub mod parallel_download;
 pub mod vpn_optimizer;
 
 use tauri::{Emitter, Manager};
@@ -962,14 +964,20 @@ pub fn run() {
     // This must be the first desktop plugin so a secondary process cannot
     // initialize its own transfer engine before it is redirected here.
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
-    let builder = builder.plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+    let builder = builder.plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
         if let Err(error) = desktop_lifecycle::show_main_window(
             app,
             desktop_lifecycle::DesktopNavigationRequest::home(),
         ) {
             log::warn!("Could not restore the existing application instance: {error}");
         }
+        // Files sent from the Windows "Send to" menu while the app runs.
+        commands::extras::deliver_external_files(app, commands::extras::files_in_args(&args));
     }));
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    commands::extras::remember_launch_paths(commands::extras::files_in_args(
+        &std::env::args().collect::<Vec<_>>(),
+    ));
 
     let builder = builder
         .plugin(tauri_plugin_opener::init())
@@ -1380,6 +1388,18 @@ pub fn run() {
             workspace::assets::cmd_workspace_asset,
             workspace::assets::cmd_workspace_cancel_asset,
             workspace::cleanup::cmd_cleanup_list,
+            commands::extras::cmd_set_file_path,
+            commands::extras::cmd_stage_pasted_file,
+            commands::extras::cmd_list_folder_files,
+            commands::extras::cmd_take_external_files,
+            commands::extras::cmd_send_to_status,
+            commands::extras::cmd_send_to_set,
+            commands::extras::cmd_free_drive_letters,
+            commands::extras::cmd_map_drive,
+            commands::extras::cmd_unmap_drive,
+            commands::extras::cmd_accounts_list,
+            commands::extras::cmd_account_current,
+            commands::extras::cmd_account_switch,
             workspace::cleanup::cmd_cleanup_schedule,
             workspace::cleanup::cmd_cleanup_restore,
             workspace::cleanup::cmd_cleanup_process,

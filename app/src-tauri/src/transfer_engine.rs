@@ -191,6 +191,9 @@ pub struct TransferJob {
     /// For a Folder Sync upload, the file's path inside its mapped folder.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sync_path: Option<String>,
+    /// Subfolder inside the target folder (see `caption_meta`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub folder_path: Option<String>,
     pub queue_position: i64,
     pub revision: u64,
     pub created_at: i64,
@@ -245,6 +248,9 @@ pub struct TransferEnqueueRequest {
     pub origin: Option<String>,
     #[serde(skip)]
     pub sync_path: Option<String>,
+    /// Subfolder inside the target folder for an upload.
+    #[serde(default)]
+    pub folder_path: Option<String>,
 }
 
 impl TransferEnqueueRequest {
@@ -1154,6 +1160,7 @@ impl TransferEngine {
                         job.video_upload_mode.clone(),
                         job.video_filename_caption,
                         job.sync_path.clone(),
+                        job.folder_path.clone(),
                         self.app.clone(),
                         self.app.state::<TelegramState>(),
                         self.app.state::<Arc<BandwidthManager>>(),
@@ -1343,6 +1350,7 @@ impl TransferEngine {
                 network_retries: 0,
                 origin: request.origin,
                 sync_path: request.sync_path,
+                folder_path: request.folder_path,
                 queue_position: position,
                 revision: 1,
                 created_at: now,

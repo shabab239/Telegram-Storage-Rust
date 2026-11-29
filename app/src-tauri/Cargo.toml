@@ -1,6 +1,6 @@
 [package]
 name = "app"
-version = "1.1.2"
+version = "1.2.0"
 description = "Telegram Storage: a local-first file workspace for files stored in your own Telegram account, built with Tauri, Rust and React."
 authors = ["Shabab"]
 edition = "2021"

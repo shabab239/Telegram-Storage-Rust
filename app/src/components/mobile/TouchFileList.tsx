@@ -6,6 +6,7 @@ import { FileTypeIcon } from '../shared/FileTypeIcon';
 import { ActionPopover, ActionItem } from './ActionPopover';
 import { TelegramFile, TelegramFolder } from '../../types';
 import i18n from '../../i18n';
+import { Layer } from '../ui/Layer';
 
 interface TouchFileListProps {
   files: TelegramFile[];
@@ -355,7 +356,7 @@ export function TouchFileList({ files, isLoading, onDownload, onDelete, onPrevie
 
           {/* Move-to-folder picker modal */}
           {showMovePicker && (
-            <div
+            <Layer><div
               className="fixed inset-0 z-[150] flex items-center justify-center bg-black/50 backdrop-blur-sm"
               onClick={() => setShowMovePicker(false)}
             >
@@ -400,7 +401,7 @@ export function TouchFileList({ files, isLoading, onDownload, onDelete, onPrevie
                   )}
                 </div>
               </div>
-            </div>
+            </div></Layer>
           )}
 
           {/* File list - no more swipeable list, just tap-friendly rows with ⋮ menu */}

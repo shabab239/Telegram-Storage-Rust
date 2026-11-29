@@ -817,6 +817,57 @@ async fn stream_media(
         )
         .await;
     }
+    let extras = || StreamingExtras {
+        bandwidth: req
+            .app_data::<web::Data<Arc<crate::bandwidth::BandwidthManager>>>()
+            .expect("Shared bandwidth accounting")
+            .get_ref()
+            .clone(),
+        network: req
+            .app_data::<web::Data<Arc<crate::vpn_optimizer::NetworkConfig>>>()
+            .expect("Shared network state")
+            .get_ref()
+            .clone(),
+        extra_headers: vec![("Cache-Control", "private, max-age=120".into())],
+        log_label: "Stream",
+    };
+    // A file stored in pieces streams as one file (see `caption_meta`).
+    if let Some(split) = crate::caption_meta::CaptionMeta::parse(message.text()).split {
+        let peer = match resolve_peer(&client, folder_id, &data.peer_cache).await {
+            Ok(peer) => peer,
+            Err(error) => return HttpResponse::BadRequest().body(error),
+        };
+        let pieces =
+            match crate::commands::fs::find_split_pieces(&client, &peer, message_id, &split).await {
+                Ok(pieces) => pieces,
+                Err(error) => return HttpResponse::NotFound().body(error),
+            };
+        let sized: Vec<(Media, u64)> = pieces
+            .into_iter()
+            .map(|(media, _)| {
+                let size = media_size(&media);
+                (media, size)
+            })
+            .collect();
+        let name = crate::caption_meta::original_name(
+            match &media {
+                Media::Document(document) => document.name(),
+                _ => "",
+            },
+        )
+        .to_string();
+        let mime = mime_from_name(&name).unwrap_or_else(|| mime_type_from_media(&media));
+        let stream_client = client.clone();
+        return build_media_response_from_source(
+            split.total,
+            &req,
+            &mime,
+            None,
+            extras(),
+            Some(account),
+            move |start| split_media_chunks(stream_client, sized, start),
+        );
+    }
     let mime = mime_type_from_media(&media);
     build_media_response_guarded(
         &client,
@@ -839,6 +890,59 @@ async fn stream_media(
             log_label: "Stream",
         },
         Some(account),
+    )
+}
+
+/// Chunks of a split file's pieces as one stream starting at the 512 KB
+/// boundary before `start`. Pieces are whole multiples of 512 KB.
+fn split_media_chunks(
+    client: grammers_client::Client,
+    pieces: Vec<(Media, u64)>,
+    start: u64,
+) -> impl futures::Stream<Item = Result<web::Bytes, actix_web::Error>> {
+    use futures::StreamExt;
+    async_stream::stream! {
+        let mut offset = 0u64;
+        for (media, size) in pieces {
+            if start >= offset + size {
+                offset += size;
+                continue;
+            }
+            let chunks = telegram_media_chunks(&client, &media, start.saturating_sub(offset));
+            futures::pin_mut!(chunks);
+            while let Some(chunk) = chunks.next().await {
+                let failed = chunk.is_err();
+                yield chunk;
+                if failed {
+                    return;
+                }
+            }
+            offset += size;
+        }
+    }
+}
+
+/// Media type from a file name, for pieces that Telegram stored as plain files.
+fn mime_from_name(name: &str) -> Option<String> {
+    let ext = name.rsplit_once('.')?.1.to_ascii_lowercase();
+    Some(
+        match ext.as_str() {
+            "mp4" | "m4v" => "video/mp4",
+            "mkv" => "video/x-matroska",
+            "webm" => "video/webm",
+            "mov" => "video/quicktime",
+            "avi" => "video/x-msvideo",
+            "ts" => "video/mp2t",
+            "mp3" => "audio/mpeg",
+            "m4a" => "audio/mp4",
+            "flac" => "audio/flac",
+            "wav" => "audio/wav",
+            "ogg" => "audio/ogg",
+            "pdf" => "application/pdf",
+            "zip" => "application/zip",
+            _ => return None,
+        }
+        .to_string(),
     )
 }
 

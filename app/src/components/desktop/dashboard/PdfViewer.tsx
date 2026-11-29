@@ -14,6 +14,7 @@ import { isAndroidPlatform } from '../../../utils';
 import workerUrl from 'pdfjs-dist/legacy/build/pdf.worker.min.mjs?url';
 import i18n from '../../../i18n';
 import { toast } from 'sonner';
+import { Layer } from '../../ui/Layer';
 pdfjsLib.GlobalWorkerOptions.workerSrc = workerUrl;
 
 const PDF_CACHE_LIMIT_BYTES = 25 * 1024 * 1024;
@@ -261,7 +262,7 @@ export function PdfViewer({ file, onClose, onNext, onPrev, currentIndex, totalIt
     };
 
     return (
-        <div ref={viewerRef} role="dialog" aria-modal="true" aria-label={file.name} className="viewer-overlay fixed inset-0 z-[200] flex flex-col p-4 animate-in fade-in duration-150" onClick={onClose}>
+        <Layer><div ref={viewerRef} role="dialog" aria-modal="true" aria-label={file.name} className="viewer-overlay fixed inset-0 z-[200] flex flex-col p-4 animate-in fade-in duration-150" onClick={onClose}>
             {/* Header / Controls */}
             <div className="pointer-events-none absolute inset-x-0 top-0 z-50 flex items-center justify-between px-4 pt-[calc(1rem+env(safe-area-inset-top))] md:px-6">
                 <div className="viewer-toolbar pointer-events-auto px-2">
@@ -370,7 +371,7 @@ export function PdfViewer({ file, onClose, onNext, onPrev, currentIndex, totalIt
                 )}
                 <span>{numPages} {numPages === 1 ? 'page' : 'pages'}</span>
             </div>
-        </div>
+        </div></Layer>
     );
 }
 

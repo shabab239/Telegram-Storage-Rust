@@ -4,6 +4,7 @@ import {
     ArrowUpDown,
     Download,
     FolderInput,
+    FolderTree,
     FolderPlus,
     Filter,
     Globe,
@@ -24,6 +25,7 @@ import {
     ZoomOut,
 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
+import { Layer } from '../../ui/Layer';
 import { useTheme } from '../../../context/ThemeContext';
 import { useSettings } from '../../../context/SettingsContext';
 import { Button, IconButton, MenuItem, MenuPanel, SearchField, Select } from '../../ui';
@@ -44,6 +46,8 @@ interface TopBarProps {
     onBulkDownload: () => void;
     onBulkDelete: () => void;
     onBulkShare: () => void;
+    /** Moves the selection into a subfolder of the current folder. */
+    onMoveToSubfolder?: () => void;
     onDownloadFolder: () => void;
     onClearSelection: () => void;
     onUploadClick: () => void;
@@ -73,6 +77,7 @@ export function TopBar({
     onBulkDownload,
     onBulkDelete,
     onBulkShare,
+    onMoveToSubfolder,
     onDownloadFolder,
     onClearSelection,
     onUploadClick,
@@ -275,14 +280,16 @@ export function TopBar({
                         )}
                     </div>
                 </div>
-                {hasSelection && <div className="flex flex-wrap items-center gap-2 rounded-control border border-app-accent/20 bg-app-selected/60 px-3 py-2" aria-label={t('workspace.selected_count', { count: selectedIds.length })}>
-                        <span className="me-auto min-w-0 truncate text-ui font-semibold text-app-accent">{t('workspace.selected_count', { count: selectedIds.length })}</span>
-                        <Button size="sm" onClick={onBulkDownload} leadingIcon={<Download className={toolbarIcon} />}>{t('files.download')}</Button>
-                        <Button size="sm" onClick={onShowMoveModal} leadingIcon={<FolderInput className={toolbarIcon} />}>{t('files.move_to')}</Button>
-                        <Button size="sm" onClick={onBulkShare} leadingIcon={<Share2 className={toolbarIcon} />}>{t('files.share')}</Button>
-                        <Button size="sm" variant="ghost" onClick={onClearSelection}>{t('files.clear_selection')}</Button>
+                {hasSelection && <Layer><div role="toolbar" className="selection-dock fixed inset-x-0 bottom-5 z-[38] mx-auto flex w-fit max-w-[calc(100vw-2rem)] flex-wrap items-center gap-1.5 rounded-xl border border-app-border bg-app-surface px-2 py-1.5 shadow-[0_8px_30px_rgba(0,0,0,0.35)]" aria-label={t('workspace.selected_count', { count: selectedIds.length })}>
+                        <span className="px-2 text-ui font-semibold text-app-text">{t('workspace.selected_count', { count: selectedIds.length })}</span>
+                        <span className="mx-1 h-5 w-px bg-app-border" aria-hidden="true" />
+                        <Button size="sm" variant="ghost" onClick={onBulkDownload} leadingIcon={<Download className={toolbarIcon} />}>{t('files.download')}</Button>
+                        <Button size="sm" variant="ghost" onClick={onShowMoveModal} leadingIcon={<FolderInput className={toolbarIcon} />}>{t('files.move_to')}</Button>
+                        {onMoveToSubfolder && <Button size="sm" variant="ghost" onClick={onMoveToSubfolder} leadingIcon={<FolderTree className={toolbarIcon} />}>{t('v2.move_to_subfolder')}</Button>}
+                        <Button size="sm" variant="ghost" onClick={onBulkShare} leadingIcon={<Share2 className={toolbarIcon} />}>{t('files.share')}</Button>
                         <Button size="sm" variant="danger" onClick={onBulkDelete} leadingIcon={<Trash2 className={toolbarIcon} />}>{t('files.delete')}</Button>
-                </div>}
+                        <IconButton size="sm" label={t('files.clear_selection')} onClick={onClearSelection}><X className={toolbarIcon} /></IconButton>
+                </div></Layer>}
             </section>
         </>
     );

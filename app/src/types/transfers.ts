@@ -27,6 +27,8 @@ export interface QueueItem {
   videoUploadMode?: VideoUploadMode;
   /** Snapshot of whether plaintext video media should use a literal filename caption. */
   videoFilenameCaption?: boolean;
+  /** Subfolder inside the destination folder (`a/b`). */
+  folderPath?: string;
 }
 
 export type DroppedPathRejectionReason = 'directory' | 'missing' | 'unreadable' | 'unsupported';

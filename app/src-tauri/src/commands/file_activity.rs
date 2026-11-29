@@ -201,6 +201,9 @@ fn metadata(
         icon_type: "file".into(),
         is_favorite: false,
         is_pinned: false,
+        folder_path: None,
+        sha256: None,
+        split: None,
     }
 }
 

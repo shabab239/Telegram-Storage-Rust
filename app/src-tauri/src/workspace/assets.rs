@@ -1086,6 +1086,9 @@ async fn resolve_unindexed(
             encryption_state: "plain".into(),
             is_favorite: false,
             is_pinned: false,
+            folder_path: None,
+            sha256: None,
+            split: None,
         },
     };
     resolve_asset(app, account, file, thumbnail, Some((client, media))).await
@@ -1215,6 +1218,9 @@ pub(crate) async fn remote_thumbnail_at(
                 encryption_state: "plain".into(),
                 is_favorite: false,
                 is_pinned: false,
+                folder_path: None,
+                sha256: None,
+                split: None,
             },
         };
         let needs_video =

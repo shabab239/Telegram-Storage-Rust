@@ -1,5 +1,5 @@
 import { transferError } from '../../../services/transferError';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { RetryFailedUploadsButton } from '../../shared/RetryFailedUploadsButton';
 import { TransferSortControl } from '../../shared/TransferSortControl';
 import { sortTransfers, type TransferSortOrder } from '../../../services/transferSort';
@@ -254,13 +254,24 @@ export function TransferCenter({
 }: TransferCenterProps) {
   const { t } = useTranslation();
   const [expanded, setExpanded] = useState(true);
+  // Closed by the user: stays away until asked for again or new work starts.
+  const [dismissed, setDismissed] = useState(false);
+  const runningCount = [...uploads, ...downloads].filter(item => item.status === 'pending' || isTransferStage(item.status)).length;
+  const lastRunning = useRef(runningCount);
   const [sortOrder, setSortOrder] = useState<TransferSortOrder>('oldest');
   const sortedUploads = useMemo(() => sortTransfers(uploads, sortOrder), [uploads, sortOrder]);
   const sortedDownloads = useMemo(() => sortTransfers(downloads, sortOrder), [downloads, sortOrder]);
   useEffect(() => {
-    if (openRequest > 0) setExpanded(true);
+    if (openRequest > 0) {
+      setExpanded(true);
+      setDismissed(false);
+    }
   }, [openRequest]);
-  if (uploads.length === 0 && downloads.length === 0) return null;
+  useEffect(() => {
+    if (runningCount > lastRunning.current) setDismissed(false);
+    lastRunning.current = runningCount;
+  }, [runningCount]);
+  if (dismissed || (uploads.length === 0 && downloads.length === 0)) return null;
 
   const activeUploads = uploads.filter(item => item.status === 'pending' || isTransferStage(item.status)).length;
   const activeDownloads = downloads.filter(item => item.status === 'pending' || isTransferStage(item.status)).length;
@@ -307,6 +318,9 @@ export function TransferCenter({
           onClick={() => setExpanded(value => !value)}
         >
           {expanded ? <ChevronDown className="h-4 w-4" /> : <ChevronUp className="h-4 w-4" />}
+        </IconButton>
+        <IconButton size="sm" label={`${t('common.close')} ${t('common.transfers')}`} onClick={() => setDismissed(true)}>
+          <X className="h-4 w-4" />
         </IconButton>
       </header>
 

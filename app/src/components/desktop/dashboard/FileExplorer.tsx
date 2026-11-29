@@ -113,6 +113,8 @@ export function FileExplorer({
 
     const sortedFiles = useMemo(() => {
         return [...files].sort((a, b) => {
+            // Subfolders always come first.
+            if ((a.type === 'folder') !== (b.type === 'folder')) return a.type === 'folder' ? -1 : 1;
             let comparison = 0;
             switch (sortField) {
                 case 'name':

@@ -266,6 +266,7 @@ async fn upload(
                     initial_status: None,
                     origin: Some(crate::transfer_engine::ORIGIN_SYNC.to_string()),
                     sync_path: Some(relative_path.to_string()),
+                    folder_path: None,
                 },
                 app.state::<SyncEngine>().subscribe_shutdown()?,
             )
@@ -291,6 +292,7 @@ async fn upload(
             Some("file".to_string()),
             None,
             Some(relative_path.to_string()),
+            None,
             app.clone(),
             app.state::<TelegramState>(),
             app.state::<Arc<BandwidthManager>>(),
@@ -491,6 +493,7 @@ async fn download(
                         initial_status: None,
                         origin: Some(crate::transfer_engine::ORIGIN_SYNC.to_string()),
                         sync_path: None,
+                        folder_path: None,
                     },
                     stop,
                 )

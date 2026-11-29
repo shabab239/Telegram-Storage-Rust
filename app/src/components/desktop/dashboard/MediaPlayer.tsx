@@ -10,6 +10,7 @@ import { shouldHandleMediaShortcut } from '../../../services/mediaKeyboard';
 import { useDesktopPlayback } from '../../../hooks/useDesktopPlayback';
 import { PlaybackControls } from '../playback/PlaybackControls';
 import i18n from '../../../i18n';
+import { Layer } from '../../ui/Layer';
 
 interface StreamInfo {
     token: string;
@@ -176,7 +177,7 @@ export function MediaPlayer({ file, onClose, onNext, onPrev, currentIndex, total
     }
 
     return (
-        <div className={`viewer-overlay fixed inset-0 z-[200] animate-in fade-in duration-150 ${isFullscreen ? 'p-0' : 'flex items-center justify-center p-4'}`} onClick={onClose}>
+        <Layer><div className={`viewer-overlay fixed inset-0 z-[200] animate-in fade-in duration-150 ${isFullscreen ? 'p-0' : 'flex items-center justify-center p-4'}`} onClick={onClose}>
             <div ref={containerRef} className={`relative ${isFullscreen ? 'w-full h-full' : 'media-viewer-shell w-full max-w-6xl flex flex-col items-center'}`} onClick={e => e.stopPropagation()}>
                 <div className={`viewer-toolbar z-30 ${isFullscreen ? 'absolute end-4 top-4' : 'relative mb-2 self-end shrink-0'}`}>
                     <button
@@ -272,6 +273,6 @@ export function MediaPlayer({ file, onClose, onNext, onPrev, currentIndex, total
                     </span>
                 </div>}
             </div>
-        </div>
+        </div></Layer>
     );
 }

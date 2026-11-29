@@ -54,6 +54,8 @@ Treat the hash like a password: never post it in issues or screenshots.
 
 After signing in, the session appears in Telegram under **Settings > Devices**. You can end it there at any time, which signs Telegram Storage out.
 
+**More than one account.** **Settings > General > Accounts > Add another account** keeps the current account signed in and restarts the app at the sign-in screen. Afterwards both accounts are listed there and **Switch** moves between them. Each account keeps its own library and transfer queue.
+
 ## 4. Where your files are stored
 
 **Your files are stored in Telegram, in your own account.** There is no separate cloud and no server run by this app.
@@ -83,15 +85,24 @@ Downloaded files go wherever you choose when you download them.
 - **Use a channel you already have:** in Telegram, rename the channel so its name ends in a space and `[TD]` (for example `Photos [TD]`). Then choose **Sync** in the app's sidebar. It appears under its original name.
 - **Folder groups** let you arrange folders into sections in the sidebar. They only change the view, not Telegram.
 
+**Subfolders.** Inside any folder you can make subfolders (the folder-plus button next to the path at the top of the file list). They are not extra channels: each file carries its path in a short marker at the end of its Telegram caption (`[ts:path=Photos%2F2026]`), so every device running Telegram Storage sees the same tree. Open a subfolder with a double-click, go back with the path at the top or `Alt Up`. To move files, drag them onto a subfolder, or select them and choose **Move to subfolder** in the bar at the bottom. A new subfolder with no files yet is remembered on this device only; it shows up everywhere once a file is in it.
+
+**Versions.** Uploading a file with the same name into the same place keeps the old one as an older version. The list shows the newest; the details panel (`i`) lists the older ones with their dates, and each can be downloaded. Delete an older version from Telegram if you no longer need it.
+
 Folders created by the original Telegram Drive app are recognized too.
 
 ## 6. Uploading
 
-- Drag files or whole folders onto the window, or use the upload button.
+- Drag files or whole folders onto the window, or use the upload button. Files go into the folder and subfolder you have open.
+- **Paste** (`Ctrl V`) uploads files or screenshots from the clipboard.
+- **Send to (Windows):** turn on **Settings > General > Windows > Show in the Send to menu**, then right-click files in File Explorer and choose **Send to > Telegram Storage**.
 - For each upload you choose **Store** (a normal file, which any Telegram app can open) or **Store & protect** (encrypted first, see section 8).
-- A whole folder can be uploaded as separate files or packed into one ZIP.
+- A whole folder is uploaded file by file with its layout kept as subfolders. Turn on **Zip folders before upload** in settings to pack it into one ZIP instead.
 - **Upload from URL** fetches a file from a link and uploads it.
-- The largest single file is **2 GB**.
+
+**Big files.** Telegram takes at most 2 GB per file (4 GB with Telegram Premium). Larger files are split automatically into parts of about 1.9 GB (`Movie.mkv.001`, `.002`, ...). The app shows them as one file, downloads them back into one file and plays them as one video. In other Telegram apps you see the parts; join them with any tool that joins split files (for example 7-Zip), or just download them through Telegram Storage.
+
+**Integrity.** Each upload records the SHA-256 of its bytes in the caption. Downloads are checked against it, and a mismatch is reported instead of leaving a damaged file. The details panel shows the hash.
 
 **Speed.** Telegram limits how fast one connection accepts data. Files of 10 MB or more are therefore split into 512 KB parts sent over 8 connections at once. The speed shown in the transfer list is what Telegram has confirmed over the last few seconds.
 
@@ -99,7 +110,8 @@ Folders created by the original Telegram Drive app are recognized too.
 
 ## 7. Downloading and previewing
 
-- Select files and press **Download** (or `Ctrl D`). You pick the destination.
+- Select files and press **Download** (or `Ctrl D`). You pick the destination. Large downloads use several Telegram connections at once, like uploads.
+- Press `Space` for a quick look at the selected file, `i` for its details (size, place, hash, parts, older versions).
 - Double-click a file to preview it: images (including HEIC), PDFs, audio, and video. Video streams while it downloads, so you can start watching right away.
 - ZIP, RAR and 7z archives can be browsed and single entries extracted without downloading the whole archive first.
 
@@ -117,7 +129,7 @@ Folders created by the original Telegram Drive app are recognized too.
 Everything here is off until you turn it on.
 
 - **Share a file:** select it and press **Share** (`Ctrl Shift S`). You can share a Telegram channel link, or a local password-protected link served by the app.
-- **WebDAV** (**Settings > Advanced**) serves your folders at `127.0.0.1:8551`, so you can mount them as a network drive in File Explorer, Finder or a file manager. Use the full URL the app shows, including the token. See [WEBDAV_GUIDE.md](../WEBDAV_GUIDE.md).
+- **WebDAV** (**Settings > Advanced**) serves your folders at `127.0.0.1:8551`, so you can mount them as a network drive in File Explorer, Finder or a file manager. Use the full URL the app shows, including the token. On Windows, right after generating the link you can press **Map** to give it a drive letter. See [WEBDAV_GUIDE.md](../WEBDAV_GUIDE.md).
 - **REST API** (also under **Settings > Advanced**) at `127.0.0.1:8550` lets scripts list, upload and download files. See [REST_API_Documentation.md](../REST_API_Documentation.md).
 
 These servers only listen on your own computer. Do not forward their ports to the internet.
@@ -134,6 +146,8 @@ Read [SYNC_GUIDE.md](../SYNC_GUIDE.md) before syncing anything important.
 
 ## 11. Library, storage, cleanup and offline packs
 
+The sidebar has three quick entries for these pages: **Trash** (files scheduled for removal, which you can restore until the period ends), **Storage** and **Activity**.
+
 **Your library** (open it from the sidebar) shows files from all scanned folders together: collections and tags, saved searches, favorites, and a photo and video timeline with a slideshow. Collections and tags stay on this device; removing a file from a collection leaves the Telegram file alone.
 
 The library also has these tabs:
@@ -146,7 +160,7 @@ The library also has these tabs:
 
 | Section | What it holds |
 | --- | --- |
-| General | Language, transfers (concurrent downloads), startup and tray behaviour, notifications, updates, video cache size |
+| General | Accounts (add and switch between Telegram accounts), Windows Send to menu, language, transfers (concurrent downloads), startup and tray behaviour, notifications, updates, video cache size |
 | Themes | Light and dark mode, presets, custom theme editor |
 | Privacy | What the app remembers locally, settings sync |
 | Encryption | Vault, passphrase, recovery bundle, auto-lock |
@@ -169,6 +183,10 @@ The app is available in 24 languages, including right-to-left ones.
 | `Ctrl Shift S` | Share the selection |
 | `Delete` / `Backspace` | Delete the selection |
 | `Esc` | Close the dialog or clear the selection |
+| `Space` | Quick look at the selected file |
+| `I` | Show or hide the details panel |
+| `Alt Up` | Go to the parent subfolder |
+| `Ctrl V` | Upload files from the clipboard |
 | `?` | Show the shortcut list |
 
 In the viewer: `Left`/`J` previous, `Right`/`L` next, `Space` play/pause, `F` full screen, `+`/`-` zoom, `0` fit, `1` actual size, `Esc` close.

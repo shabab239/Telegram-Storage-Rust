@@ -1,14 +1,14 @@
 import type { Settings } from '../types/settings';
 
 export const DEFAULT_SETTINGS: Settings = {
-  viewMode: 'grid',
+  viewMode: 'list',
   fileSortField: 'name',
   fileSortDirection: 'asc',
   autoUpdate: true,
   maxConcurrentUploads: 6,
   strictUploadOrder: false,
   maxConcurrentDownloads: 6,
-  zipFolders: true,
+  zipFolders: false,
   videoUploadMode: 'file',
   videoFilenameCaption: true,
   language: 'system',

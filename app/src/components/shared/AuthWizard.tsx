@@ -18,6 +18,7 @@ import {
 
 import { Trans, useTranslation } from "react-i18next";
 import i18n from '../../i18n';
+import { Layer } from '../ui/Layer';
 
 function AuthThemeToggle() {
     useTranslation();
@@ -555,7 +556,7 @@ export function AuthWizard({ onLogin }: { onLogin: () => void }) {
 
             <>
                 {showHelp && (
-                    <motion.div
+                    <Layer><motion.div
                         data-ui-motion
                         initial={reducedMotion ? false : { opacity: 0 }}
                         transition={transition(120)}
@@ -631,7 +632,7 @@ export function AuthWizard({ onLogin }: { onLogin: () => void }) {
                                 </button>
                             </div>
                         </motion.div>
-                    </motion.div>
+                    </motion.div></Layer>
                 )}
             </>
 

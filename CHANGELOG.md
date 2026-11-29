@@ -1,5 +1,31 @@
 # Changelog
 
+## 1.2.0
+
+New look and a long list of features.
+
+### Fixed
+
+- Files over 2 GB failed with `FILE_PARTS_INVALID`. They are now split into parts of about 1.9 GB on upload (4 GB limit with Telegram Premium) and joined again on download, preview and streaming.
+- Dialogs no longer get cut off: every overlay now opens above the whole window and scrolls when it is taller than the screen.
+- The Transfers panel can be closed. It comes back when new transfers start or when you open it from the toolbar.
+- Failed transfers say why (signed out, folder gone, too big, Telegram rate limit, or the Telegram error name) instead of only "Transfer error".
+
+### New
+
+- Subfolders inside every folder, stored as a path in each file's caption so all your devices see the same tree. Path bar at the top, drag files onto a subfolder, or **Move to subfolder**.
+- Folder uploads keep their layout as subfolders (ZIP packing is now optional and off for new installs).
+- Faster downloads over several Telegram connections, like uploads.
+- SHA-256 checksum recorded at upload and checked on download.
+- Versions: re-uploading a file with the same name keeps the older copies, listed in the details panel.
+- Details panel (`i`) and quick look (`Space`).
+- Floating selection bar at the bottom instead of a bar that pushed the list down.
+- Settings open as a full page.
+- Sidebar sections: Library, cleanup views, Trash, Storage, Activity, Folders.
+- List view is the default for new installs.
+- Paste files to upload (`Ctrl V`), Windows **Send to** menu entry, map WebDAV as a drive letter.
+- Several Telegram accounts: add another account and switch between them in Settings > General.
+
 ## 1.1.2
 
 - Faster uploads: files of 10 MB or more go over 8 Telegram connections at once instead of one. Telegram slows each connection to roughly 1 MB/s after a short burst, so one connection was the limit.

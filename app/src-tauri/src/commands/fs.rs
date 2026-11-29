@@ -1428,8 +1428,10 @@ struct ProgressPayload {
 /// Async reader wrapper that tracks bytes read for progress reporting.
 /// Wraps a tokio File and counts how many bytes have been consumed.
 struct ProgressReader {
-    inner: tokio::io::BufReader<tokio::fs::File>,
+    inner: tokio::io::Take<tokio::io::BufReader<tokio::fs::File>>,
     bytes_read: std::sync::Arc<std::sync::atomic::AtomicU64>,
+    /// SHA-256 of everything read so far, recorded in the caption.
+    digest: Sha256,
 }
 
 impl ProgressReader {
@@ -1443,8 +1445,9 @@ impl ProgressReader {
         let size = metadata.len();
         let counter = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
         let reader = Self {
-            inner: tokio::io::BufReader::new(file),
+            inner: tokio::io::AsyncReadExt::take(tokio::io::BufReader::new(file), u64::MAX),
             bytes_read: counter.clone(),
+            digest: Sha256::new(),
         };
         Ok((reader, size, counter))
     }
@@ -1463,11 +1466,42 @@ impl ProgressReader {
         let size = file.metadata().await.map_err(|e| e.to_string())?.len();
         Ok((
             Self {
-                inner: tokio::io::BufReader::new(file),
+                inner: tokio::io::AsyncReadExt::take(tokio::io::BufReader::new(file), u64::MAX),
                 bytes_read: counter,
+                digest: Sha256::new(),
             },
             size,
         ))
+    }
+
+    /// Open `len` bytes of `path` starting at `offset`: one piece of a split file.
+    async fn with_range(
+        path: &str,
+        counter: std::sync::Arc<std::sync::atomic::AtomicU64>,
+        offset: u64,
+        len: u64,
+    ) -> Result<(Self, u64), String> {
+        use tokio::io::AsyncSeekExt;
+        let mut file = tokio::fs::File::open(path)
+            .await
+            .map_err(|e| e.to_string())?;
+        let size = file.metadata().await.map_err(|e| e.to_string())?.len();
+        file.seek(std::io::SeekFrom::Start(offset))
+            .await
+            .map_err(|e| e.to_string())?;
+        Ok((
+            Self {
+                inner: tokio::io::AsyncReadExt::take(tokio::io::BufReader::new(file), len),
+                bytes_read: counter,
+                digest: Sha256::new(),
+            },
+            size,
+        ))
+    }
+
+    /// Hex SHA-256 of the bytes read through this reader.
+    fn sha256(&self) -> String {
+        format!("{:x}", self.digest.clone().finalize())
     }
 }
 
@@ -1553,6 +1587,117 @@ fn spawn_upload_progress(
             }
         }
     })))
+}
+
+/// Reports download progress at most every 250 ms, with the speed averaged
+/// over the last few seconds.
+struct DownloadMeter {
+    app: tauri::AppHandle,
+    transfer_id: String,
+    total: u64,
+    last_emit: std::time::Instant,
+    samples: std::collections::VecDeque<(std::time::Instant, u64)>,
+}
+
+impl DownloadMeter {
+    fn new(app: &tauri::AppHandle, transfer_id: &str, total: u64) -> Self {
+        let now = std::time::Instant::now();
+        Self {
+            app: app.clone(),
+            transfer_id: transfer_id.to_string(),
+            total,
+            last_emit: now,
+            samples: std::collections::VecDeque::from([(now, 0)]),
+        }
+    }
+
+    fn report(&mut self, done: u64) {
+        if self.transfer_id.is_empty() {
+            return;
+        }
+        let now = std::time::Instant::now();
+        if now.duration_since(self.last_emit) < std::time::Duration::from_millis(250)
+            && done < self.total
+        {
+            return;
+        }
+        self.last_emit = now;
+        self.samples.push_back((now, done));
+        while self.samples.len() > 2
+            && now.duration_since(self.samples[0].0) > std::time::Duration::from_secs(3)
+        {
+            self.samples.pop_front();
+        }
+        let (start, start_done) = self.samples[0];
+        let elapsed = now.duration_since(start).as_secs_f64();
+        let speed = if elapsed > 0.0 {
+            (done.saturating_sub(start_done) as f64 / elapsed) as u64
+        } else {
+            0
+        };
+        let percent = if self.total > 0 {
+            ((done as f64 / self.total as f64) * 100.0).min(100.0) as u8
+        } else {
+            0
+        };
+        let _ = self.app.emit(
+            "download-progress",
+            ProgressPayload {
+                id: self.transfer_id.clone(),
+                percent,
+                uploaded_bytes: done,
+                total_bytes: self.total,
+                speed_bytes_per_sec: speed,
+            },
+        );
+    }
+}
+
+/// Finds every piece of a split file, in order, with its recorded hash.
+/// Pieces are uploaded one after another, so they sit close together after
+/// the first one.
+pub(crate) async fn find_split_pieces(
+    client: &grammers_client::Client,
+    peer: &Peer,
+    near_id: i32,
+    split: &crate::caption_meta::SplitMarker,
+) -> Result<Vec<(Media, Option<String>)>, String> {
+    let count = split.count as usize;
+    let mut found: Vec<Option<(Media, Option<String>)>> = vec![None; count];
+    let span = (split.count as i32) * 100 + 200;
+    let start = (near_id - (split.index as i32 - 1) * 100 - 50).max(1);
+    let mut id = start;
+    while id < near_id + span && found.iter().any(Option::is_none) {
+        let batch: Vec<i32> = (id..id + 100).collect();
+        id += 100;
+        let messages = client
+            .get_messages_by_id(peer, &batch)
+            .await
+            .map_err(|error| error.to_string())?;
+        for message in messages.into_iter().flatten() {
+            let meta = crate::caption_meta::CaptionMeta::parse(message.text());
+            let Some(piece) = meta.split else { continue };
+            if piece.group != split.group || piece.count != split.count {
+                continue;
+            }
+            if let Some(media) = message.media() {
+                found[piece.index as usize - 1] = Some((media, meta.sha256));
+            }
+        }
+    }
+    found
+        .into_iter()
+        .enumerate()
+        .map(|(index, piece)| {
+            piece.ok_or_else(|| {
+                format!(
+                    "[SPLIT_INCOMPLETE] Part {} of {} of this file is missing in Telegram.",
+                    index + 1,
+                    count
+                )
+            })
+        })
+        .collect()
 }
 
 /// Lets `cmd_cancel_transfer` stop an upload for as long as it is running.
@@ -1728,7 +1873,9 @@ impl tokio::io::AsyncRead for ProgressReader {
         if let std::task::Poll::Ready(Ok(())) = &result {
             let after = buf.filled().len();
             let delta = (after - before) as u64;
-            self.bytes_read
+            let this = &mut *self;
+            this.digest.update(&buf.filled()[before..after]);
+            this.bytes_read
                 .fetch_add(delta, std::sync::atomic::Ordering::Relaxed);
         }
         result
@@ -2361,6 +2508,7 @@ pub async fn cmd_upload_file(
     protect_metadata: Option<bool>,
     video_upload_mode: Option<String>,
     video_filename_caption: Option<bool>,
+    folder_path: Option<String>,
     app_handle: tauri::AppHandle,
     state: State<'_, TelegramState>,
     bw_state: State<'_, Arc<BandwidthManager>>,
@@ -2379,6 +2527,7 @@ pub async fn cmd_upload_file(
         video_upload_mode,
         video_filename_caption,
         None,
+        folder_path,
         app_handle,
         state,
         bw_state,
@@ -2403,6 +2552,7 @@ pub(crate) async fn upload_local_file(
     video_upload_mode: Option<String>,
     video_filename_caption: Option<bool>,
     sync_path: Option<String>,
+    folder_path: Option<String>,
     app_handle: tauri::AppHandle,
     state: State<'_, TelegramState>,
     bw_state: State<'_, Arc<BandwidthManager>>,
@@ -2429,6 +2579,7 @@ pub(crate) async fn upload_local_file(
             video_upload_mode,
             video_filename_caption,
             sync_path,
+            folder_path,
             app_handle,
             state,
             bw_state,
@@ -2452,6 +2603,7 @@ async fn cmd_upload_file_owned(
     video_upload_mode: Option<String>,
     video_filename_caption: Option<bool>,
     sync_path: Option<String>,
+    folder_path: Option<String>,
     app_handle: tauri::AppHandle,
     state: State<'_, TelegramState>,
     bw_state: State<'_, Arc<BandwidthManager>>,
@@ -2495,6 +2647,7 @@ async fn cmd_upload_file_owned(
         video_upload_mode,
         video_filename_caption,
         sync_path,
+        folder_path,
         None,
         app_handle,
         state,
@@ -2524,6 +2677,7 @@ async fn cmd_upload_file_inner(
     video_upload_mode: Option<String>,
     video_filename_caption: Option<bool>,
     sync_path: Option<String>,
+    folder_path: Option<String>,
     admitted_upload: Option<BandwidthReservation>,
     app_handle: tauri::AppHandle,
     state: State<'_, TelegramState>,
@@ -2638,14 +2792,21 @@ async fn cmd_upload_file_inner(
         );
     }
 
+    // Telegram refuses files over its per-file limit: those are stored as
+    // numbered pieces (see `caption_meta`) that download as one file again.
+    let pieces = upload_pieces(&client, size).await?;
+    let piece_count = pieces.len() as u32;
+    let split_group = (piece_count > 1).then(crate::caption_meta::new_group);
+    // A piece of a video is not playable on its own; send pieces as files.
+    let video_metadata = if piece_count > 1 { None } else { video_metadata };
+    if piece_count > 1 {
+        log::info!("Uploading {} as {} pieces", file_name, piece_count);
+    }
+
     // A large upload continues an earlier attempt for the same unchanged file.
     let source_path = std::path::Path::new(&path);
-    let resumable = if size > RESUMABLE_FROM_BYTES {
-        Some(ResumableUpload::new(
-            &transfer_account,
-            session_key(folder_id, source_path, "plain"),
-            SourceFingerprint::of(source_path).await?,
-        ))
+    let fingerprint = if size > RESUMABLE_FROM_BYTES {
+        Some(SourceFingerprint::of(source_path).await?)
     } else {
         None
     };
@@ -2675,184 +2836,272 @@ async fn cmd_upload_file_inner(
     let base_ms = net_config.retry_base_backoff_ms();
     let max_ms = net_config.retry_max_backoff_ms();
     let respect_flood = net_config.should_respect_flood_wait();
-    let mut restarted = false;
+    let folder_path = folder_path.as_deref().and_then(crate::caption_meta::clean_path);
 
-    loop {
-        bytes_counter.store(0, std::sync::atomic::Ordering::Relaxed);
-        sent_counter.store(0, std::sync::atomic::Ordering::Relaxed);
-        let (mut reader, file_size) =
-            ProgressReader::with_counter(&path, bytes_counter.clone()).await?;
-        if file_size != size {
-            return Err("Source file size changed before the upload started".to_string());
-        }
-        let lanes = if resumable.is_some() {
-            crate::upload_lanes::clients(&state, net_config.inner(), &client).await
-        } else {
-            vec![client.clone()]
+    for (piece_index, (piece_offset, piece_len)) in pieces.iter().copied().enumerate() {
+        let piece_number = piece_index as u32 + 1;
+        let piece_file_name = match split_group {
+            Some(_) => crate::caption_meta::piece_name(&file_name, piece_number),
+            None => file_name.clone(),
         };
-        let (uploaded_file, resumed) = match send_upload_stream(
-            &client,
-            lanes,
-            resumable.as_ref(),
-            &mut reader,
-            size,
-            file_name.clone(),
-            None,
-            &mut cancel_rx,
-            crate::traffic::Traffic {
-                network: net_config.inner().clone(),
-                account: transfer_account.clone(),
-                direction: crate::traffic::Direction::Upload,
-            },
-            sent_counter.clone(),
-        )
-        .await?
-        {
-            SentParts::Done { file, resumed } => (file, resumed),
-            SentParts::Restart if !restarted => {
-                restarted = true;
-                continue;
-            }
-            SentParts::Restart => {
-                return Err("The upload could not be restarted cleanly; try again".to_string())
-            }
-            SentParts::Cancelled => {
-                log::info!("Aborting upload task for transfer ID: {}", tid);
-                state.cancelled_transfers.write().await.remove(&tid);
-                return Err("Transfer cancelled".to_string());
-            }
-        };
-
-        #[cfg(not(any(target_os = "android", target_os = "ios")))]
-        let message = InputMessage::new().text("").file(uploaded_file.clone());
-        #[cfg(any(target_os = "android", target_os = "ios"))]
-        let message = match video_metadata {
-            Some(video) => InputMessage::new()
-                .text(video_caption.clone())
-                .mime_type(video.mime_type)
-                .document(uploaded_file)
-                .attribute(Attribute::Video {
-                    round_message: false,
-                    supports_streaming: true,
-                    duration: video.duration,
-                    w: video.width,
-                    h: video.height,
-                }),
-            None => InputMessage::new().text("").file(uploaded_file),
-        };
-
-        let mut last_err = String::new();
-        for attempt in 0..=max_retries {
-            transfer_account.validate()?;
-            #[cfg(not(any(target_os = "android", target_os = "ios")))]
-            let publication = if let Some(video) = video_metadata.as_ref() {
-                crate::desktop_video_upload::publish(
-                    video,
-                    uploaded_file.clone(),
-                    video_caption.clone(),
-                    &crate::desktop_video_upload::TelegramTransport {
-                        client: &client,
-                        peer: &peer,
+        let resumable = match (&fingerprint, piece_len > RESUMABLE_FROM_BYTES) {
+            (Some(fingerprint), true) => Some(ResumableUpload::new(
+                &transfer_account,
+                session_key(
+                    folder_id,
+                    source_path,
+                    &match split_group {
+                        Some(_) => format!("plain-piece{piece_number}"),
+                        None => "plain".to_string(),
                     },
-                    &transfer_account,
-                    bw_state.inner().clone(),
-                    net_config.inner().clone(),
-                    &mut cancel_rx,
-                )
-                .await
+                ),
+                fingerprint.clone(),
+            )),
+            _ => None,
+        };
+        let mut restarted = false;
+
+        'attempt: loop {
+            bytes_counter.store(piece_offset, std::sync::atomic::Ordering::Relaxed);
+            sent_counter.store(piece_offset, std::sync::atomic::Ordering::Relaxed);
+            let (mut reader, file_size) = ProgressReader::with_range(
+                &path,
+                bytes_counter.clone(),
+                piece_offset,
+                piece_len,
+            )
+            .await?;
+            if file_size != size {
+                return Err("Source file size changed before the upload started".to_string());
+            }
+            let lanes = if resumable.is_some() {
+                crate::upload_lanes::clients(&state, net_config.inner(), &client).await
             } else {
-                client
+                vec![client.clone()]
+            };
+            let (uploaded_file, resumed) = match send_upload_stream(
+                &client,
+                lanes,
+                resumable.as_ref(),
+                &mut reader,
+                piece_len,
+                piece_file_name.clone(),
+                None,
+                &mut cancel_rx,
+                crate::traffic::Traffic {
+                    network: net_config.inner().clone(),
+                    account: transfer_account.clone(),
+                    direction: crate::traffic::Direction::Upload,
+                },
+                sent_counter.clone(),
+            )
+            .await?
+            {
+                SentParts::Done { file, resumed } => (file, resumed),
+                SentParts::Restart if !restarted => {
+                    restarted = true;
+                    continue;
+                }
+                SentParts::Restart => {
+                    return Err("The upload could not be restarted cleanly; try again".to_string())
+                }
+                SentParts::Cancelled => {
+                    log::info!("Aborting upload task for transfer ID: {}", tid);
+                    state.cancelled_transfers.write().await.remove(&tid);
+                    return Err("Transfer cancelled".to_string());
+                }
+            };
+
+            // Our metadata rides in the caption, after the visible text.
+            let meta = crate::caption_meta::CaptionMeta {
+                path: folder_path.clone(),
+                sha256: Some(reader.sha256()),
+                split: split_group.as_ref().map(|group| crate::caption_meta::SplitMarker {
+                    group: group.clone(),
+                    index: piece_number,
+                    count: piece_count,
+                    total: size,
+                }),
+            };
+            let visible = if split_group.is_some() {
+                format!("{file_name}, part {piece_number} of {piece_count}")
+            } else {
+                video_caption.clone()
+            };
+            let caption_text = meta.caption(&visible);
+
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            let message = InputMessage::new()
+                .text(caption_text.clone())
+                .file(uploaded_file.clone());
+            #[cfg(any(target_os = "android", target_os = "ios"))]
+            let message = match video_metadata.clone() {
+                Some(video) => InputMessage::new()
+                    .text(caption_text.clone())
+                    .mime_type(video.mime_type)
+                    .document(uploaded_file)
+                    .attribute(Attribute::Video {
+                        round_message: false,
+                        supports_streaming: true,
+                        duration: video.duration,
+                        w: video.width,
+                        h: video.height,
+                    }),
+                None => InputMessage::new().text(caption_text.clone()).file(uploaded_file),
+            };
+
+            let mut last_err = String::new();
+            let mut published: Option<String> = None;
+            for attempt in 0..=max_retries {
+                transfer_account.validate()?;
+                #[cfg(not(any(target_os = "android", target_os = "ios")))]
+                let publication = if let Some(video) = video_metadata.as_ref() {
+                    crate::desktop_video_upload::publish(
+                        video,
+                        uploaded_file.clone(),
+                        caption_text.clone(),
+                        &crate::desktop_video_upload::TelegramTransport {
+                            client: &client,
+                            peer: &peer,
+                        },
+                        &transfer_account,
+                        bw_state.inner().clone(),
+                        net_config.inner().clone(),
+                        &mut cancel_rx,
+                    )
+                    .await
+                } else {
+                    client
+                        .send_message(&peer, message.clone())
+                        .await
+                        .map_err(map_error)
+                };
+                #[cfg(any(target_os = "android", target_os = "ios"))]
+                let publication = client
                     .send_message(&peer, message.clone())
                     .await
-                    .map_err(map_error)
-            };
-            #[cfg(any(target_os = "android", target_os = "ios"))]
-            let publication = client
-                .send_message(&peer, message.clone())
-                .await
-                .map_err(map_error);
-            match publication {
-                Ok(sent) => {
-                    crate::file_inventory::changed(&transfer_account, folder_id, &[])?;
-                    upload_reservation.commit();
-                    if let Some(resumable) = &resumable {
-                        // Published: there is nothing left to continue.
-                        if let Err(error) = resumable.discard().await {
-                            log::warn!("Could not clear finished upload progress: {error}");
+                    .map_err(map_error);
+                match publication {
+                    Ok(sent) => {
+                        if let Some(resumable) = &resumable {
+                            // Published: there is nothing left to continue.
+                            if let Err(error) = resumable.discard().await {
+                                log::warn!("Could not clear finished upload progress: {error}");
+                            }
                         }
-                    }
-                    if !tid.is_empty() {
-                        let _ = app_handle.emit(
-                            "upload-progress",
-                            ProgressPayload {
-                                id: tid.clone(),
-                                percent: 100,
-                                uploaded_bytes: size,
-                                total_bytes: size,
-                                speed_bytes_per_sec: 0,
-                            },
-                        );
-                    }
-                    return Ok(sent.id().to_string());
-                }
-                Err(e) => {
-                    let err = e;
-                    #[cfg(not(any(target_os = "android", target_os = "ios")))]
-                    if err == "Transfer cancelled"
-                        || err.starts_with("ACCOUNT_CHANGED")
-                        || err.starts_with("[VIDEO_SOURCE_CHANGED]")
-                    {
-                        return Err(err);
-                    }
-                    log::warn!(
-                        "send_message attempt {}/{}: {}",
-                        attempt + 1,
-                        max_retries + 1,
-                        err
-                    );
-                    if parts_unusable(&err) {
-                        // Repeating the request cannot bring the parts back.
-                        last_err = err;
+                        published = Some(sent.id().to_string());
                         break;
                     }
-                    if respect_flood && err.starts_with("FLOOD_WAIT_") {
-                        if let Ok(secs) = err.trim_start_matches("FLOOD_WAIT_").parse::<u64>() {
-                            let wait = secs.min(300);
-                            log::info!("Respecting FLOOD_WAIT: sleeping {}s", wait);
-                            wait_for_telegram_cooldown(&app_handle, "Upload", wait).await;
-                            last_err = err;
-                            continue;
+                    Err(e) => {
+                        let err = e;
+                        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+                        if err == "Transfer cancelled"
+                            || err.starts_with("ACCOUNT_CHANGED")
+                            || err.starts_with("[VIDEO_SOURCE_CHANGED]")
+                        {
+                            return Err(err);
                         }
-                    }
-                    last_err = err;
-                    if attempt < max_retries {
-                        let delay = backoff_ms(attempt, base_ms, max_ms);
-                        log::info!("Retrying in {}ms...", delay);
-                        tokio::time::sleep(std::time::Duration::from_millis(delay)).await;
+                        log::warn!(
+                            "send_message attempt {}/{}: {}",
+                            attempt + 1,
+                            max_retries + 1,
+                            err
+                        );
+                        if parts_unusable(&err) {
+                            // Repeating the request cannot bring the parts back.
+                            last_err = err;
+                            break;
+                        }
+                        if respect_flood && err.starts_with("FLOOD_WAIT_") {
+                            if let Ok(secs) = err.trim_start_matches("FLOOD_WAIT_").parse::<u64>() {
+                                let wait = secs.min(300);
+                                log::info!("Respecting FLOOD_WAIT: sleeping {}s", wait);
+                                wait_for_telegram_cooldown(&app_handle, "Upload", wait).await;
+                                last_err = err;
+                                continue;
+                            }
+                        }
+                        last_err = err;
+                        if attempt < max_retries {
+                            let delay = backoff_ms(attempt, base_ms, max_ms);
+                            log::info!("Retrying in {}ms...", delay);
+                            tokio::time::sleep(std::time::Duration::from_millis(delay)).await;
+                        }
                     }
                 }
             }
-        }
 
-        if parts_unusable(&last_err) {
-            if let Some(resumable) = &resumable {
-                resumable.discard().await?;
+            if let Some(message_id) = published {
+                if piece_number < piece_count {
+                    break 'attempt;
+                }
+                crate::file_inventory::changed(&transfer_account, folder_id, &[])?;
+                upload_reservation.commit();
+                if !tid.is_empty() {
+                    let _ = app_handle.emit(
+                        "upload-progress",
+                        ProgressPayload {
+                            id: tid.clone(),
+                            percent: 100,
+                            uploaded_bytes: size,
+                            total_bytes: size,
+                            speed_bytes_per_sec: 0,
+                        },
+                    );
+                }
+                return Ok(message_id);
             }
-            // Telegram no longer holds what an earlier attempt sent.
-            let can_restart = resumed
-                || (cfg!(not(any(target_os = "android", target_os = "ios")))
-                    && video_metadata.is_some());
-            if can_restart && !restarted {
-                restarted = true;
-                continue;
+
+            if parts_unusable(&last_err) {
+                if let Some(resumable) = &resumable {
+                    resumable.discard().await?;
+                }
+                // Telegram no longer holds what an earlier attempt sent.
+                let can_restart = resumed
+                    || (cfg!(not(any(target_os = "android", target_os = "ios")))
+                        && video_metadata.is_some());
+                if can_restart && !restarted {
+                    restarted = true;
+                    continue;
+                }
             }
+            return Err(format!(
+                "Upload failed after {} attempts: {}",
+                max_retries + 1,
+                last_err
+            ));
         }
-        return Err(format!(
-            "Upload failed after {} attempts: {}",
-            max_retries + 1,
-            last_err
-        ));
     }
+    Err("The upload produced no message".to_string())
+}
+
+/// Byte ranges to upload as separate messages: the whole file, or pieces when
+/// it exceeds Telegram's per-file limit for this account.
+async fn upload_pieces(
+    client: &grammers_client::Client,
+    size: u64,
+) -> Result<Vec<(u64, u64)>, String> {
+    use crate::caption_meta::{max_file_bytes, piece_bytes};
+    if size <= max_file_bytes(false) {
+        return Ok(vec![(0, size)]);
+    }
+    let premium = match client.get_me().await {
+        Ok(me) => matches!(&me.raw, tl::enums::User::User(user) if user.premium),
+        Err(error) => {
+            log::warn!("Could not read the account's Premium status: {error}");
+            false
+        }
+    };
+    if size <= max_file_bytes(premium) {
+        return Ok(vec![(0, size)]);
+    }
+    let piece = piece_bytes(premium);
+    Ok((0..size.div_ceil(piece))
+        .map(|index| {
+            let offset = index * piece;
+            (offset, piece.min(size - offset))
+        })
+        .collect())
 }
 
 /// Build the production vault slot for a TDENC2 upload.
@@ -3263,6 +3512,7 @@ pub async fn initiate_upload(
         protect_metadata,
         video_upload_mode,
         video_filename_caption,
+        None,
         app_handle,
         state,
         bw_state,
@@ -3663,7 +3913,17 @@ async fn cmd_download_file_owned(
         )
         .await;
     }
-    let declared_size = media_size(&media);
+    // A file stored in pieces (see `caption_meta`) is downloaded piece by
+    // piece into one file. Each piece is checked against its recorded hash.
+    let caption = crate::caption_meta::CaptionMeta::parse(msg.text());
+    let pieces: Vec<(Media, Option<String>)> = match &caption.split {
+        Some(split) => find_split_pieces(&client, &peer, message_id, split).await?,
+        None => vec![(media.clone(), caption.sha256.clone())],
+    };
+    let declared_size = match &caption.split {
+        Some(split) => split.total,
+        None => media_size(&media),
+    };
     let expected_file_size = (declared_size > 0).then_some(declared_size);
     let total_size = declared_size;
 
@@ -3686,7 +3946,6 @@ async fn cmd_download_file_owned(
 
     // Stream into a private sibling file. The destination remains untouched
     // until the complete payload has been flushed, synced, and verified.
-    let mut download_iter = client.iter_download(&media);
     let destination = std::path::PathBuf::from(&actual_save_path);
     let parent = destination
         .parent()
@@ -3701,80 +3960,113 @@ async fn cmd_download_file_owned(
     let mut partial_guard = PartialFileGuard::new(partial_path.clone());
     let mut file = tokio::fs::File::from_std(private_file);
     let mut downloaded: u64 = 0;
-    let mut last_emit_time = std::time::Instant::now();
-    let mut last_emit_bytes: u64 = 0;
-    let mut chunk_retry_budget = net_config.retry_attempts();
-    let mut chunks_received: i32 = 0;
+    let mut meter = DownloadMeter::new(&app_handle, &tid, total_size);
 
-    while let Some(chunk) = download_iter.next().await.transpose() {
-        // Check cancellation
-        if state.cancelled_transfers.read().await.contains(&tid) {
-            state.cancelled_transfers.write().await.remove(&tid);
-            return Err("Transfer cancelled".to_string());
+    for (piece, expected_sha) in pieces {
+        let piece_size = media_size(&piece);
+        let mut piece_sha: Option<String> = None;
+
+        // Large pieces: several connections at once (see `parallel_download`).
+        if piece_size >= RESUMABLE_FROM_BYTES {
+            use grammers_client::types::Downloadable;
+            if let Some(location) = piece.to_raw_input_location() {
+                use crate::parallel_download::{ParallelChunks, ParallelError};
+                let lanes =
+                    crate::upload_lanes::clients(&state, net_config.inner(), &client).await;
+                let mut chunks =
+                    ParallelChunks::new(lanes, location, piece_size, net_config.retry_attempts());
+                let mut digest = Sha256::new();
+                let mut fell_back = false;
+                while let Some(chunk) = chunks.next_chunk().await {
+                    let bytes = match chunk {
+                        Ok(bytes) => bytes,
+                        Err(ParallelError::Unsupported(reason)) => {
+                            log::info!(
+                                "Parallel download not available ({reason}); using one connection"
+                            );
+                            fell_back = true;
+                            break;
+                        }
+                        Err(ParallelError::Failed(error)) => {
+                            return Err(format!("Download chunk error: {error}"))
+                        }
+                    };
+                    pace_download(&net_config, &transfer_account, &state, &tid, bytes.len())
+                        .await?;
+                    tokio::io::AsyncWriteExt::write_all(&mut file, &bytes)
+                        .await
+                        .map_err(|error| {
+                            format!("Failed to write download staging file: {error}")
+                        })?;
+                    digest.update(&bytes);
+                    downloaded += bytes.len() as u64;
+                    meter.report(downloaded);
+                }
+                if !fell_back {
+                    piece_sha = Some(format!("{:x}", digest.finalize()));
+                }
+            }
         }
 
-        let bytes = match chunk {
-            Ok(b) => {
-                chunk_retry_budget = net_config.retry_attempts(); // reset on success
-                chunks_received += 1;
-                b
-            }
-            Err(e) => {
-                let err = map_error(&e);
-                if chunk_retry_budget > 0 {
-                    chunk_retry_budget -= 1;
-                    log::warn!(
-                        "Download chunk error (retries left: {}): {}",
-                        chunk_retry_budget,
-                        err
-                    );
-                    let delay = backoff_ms(
-                        0,
-                        net_config.retry_base_backoff_ms(),
-                        net_config.retry_max_backoff_ms(),
-                    );
-                    tokio::time::sleep(std::time::Duration::from_millis(delay)).await;
-                    // The iterator is spent after an error and would report
-                    // end of stream. Resume after the chunks already written.
-                    download_iter = client.iter_download(&media).skip_chunks(chunks_received);
-                    continue;
+        if piece_sha.is_none() {
+            let mut digest = Sha256::new();
+            let mut download_iter = client.iter_download(&piece);
+            let mut chunk_retry_budget = net_config.retry_attempts();
+            let mut chunks_received: i32 = 0;
+            while let Some(chunk) = download_iter.next().await.transpose() {
+                // Check cancellation
+                if state.cancelled_transfers.read().await.contains(&tid) {
+                    state.cancelled_transfers.write().await.remove(&tid);
+                    return Err("Transfer cancelled".to_string());
                 }
-                return Err(format!("Download chunk error: {}", err));
-            }
-        };
-        pace_download(&net_config, &transfer_account, &state, &tid, bytes.len()).await?;
-        tokio::io::AsyncWriteExt::write_all(&mut file, &bytes)
-            .await
-            .map_err(|error| format!("Failed to write download staging file: {error}"))?;
-        downloaded += bytes.len() as u64;
 
-        // Time-based progress emission (every 250ms)
-        if !tid.is_empty() {
-            let now = std::time::Instant::now();
-            let dt = now.duration_since(last_emit_time).as_secs_f64();
-            if dt >= 0.25 || downloaded >= total_size {
-                let speed = if dt > 0.0 {
-                    ((downloaded - last_emit_bytes) as f64 / dt) as u64
-                } else {
-                    0
+                let bytes = match chunk {
+                    Ok(b) => {
+                        chunk_retry_budget = net_config.retry_attempts(); // reset on success
+                        chunks_received += 1;
+                        b
+                    }
+                    Err(e) => {
+                        let err = map_error(&e);
+                        if chunk_retry_budget > 0 {
+                            chunk_retry_budget -= 1;
+                            log::warn!(
+                                "Download chunk error (retries left: {}): {}",
+                                chunk_retry_budget,
+                                err
+                            );
+                            let delay = backoff_ms(
+                                0,
+                                net_config.retry_base_backoff_ms(),
+                                net_config.retry_max_backoff_ms(),
+                            );
+                            tokio::time::sleep(std::time::Duration::from_millis(delay)).await;
+                            // The iterator is spent after an error and would report
+                            // end of stream. Resume after the chunks already written.
+                            download_iter =
+                                client.iter_download(&piece).skip_chunks(chunks_received);
+                            continue;
+                        }
+                        return Err(format!("Download chunk error: {}", err));
+                    }
                 };
-                let percent = if total_size > 0 {
-                    ((downloaded as f64 / total_size as f64) * 100.0).min(100.0) as u8
-                } else {
-                    0
-                };
-                let _ = app_handle.emit(
-                    "download-progress",
-                    ProgressPayload {
-                        id: tid.clone(),
-                        percent,
-                        uploaded_bytes: downloaded,
-                        total_bytes: total_size,
-                        speed_bytes_per_sec: speed,
-                    },
+                pace_download(&net_config, &transfer_account, &state, &tid, bytes.len()).await?;
+                tokio::io::AsyncWriteExt::write_all(&mut file, &bytes)
+                    .await
+                    .map_err(|error| format!("Failed to write download staging file: {error}"))?;
+                digest.update(&bytes);
+                downloaded += bytes.len() as u64;
+                meter.report(downloaded);
+            }
+            piece_sha = Some(format!("{:x}", digest.finalize()));
+        }
+
+        if let (Some(expected), Some(actual)) = (expected_sha.as_deref(), piece_sha.as_deref()) {
+            if expected != actual {
+                return Err(
+                    "[INTEGRITY] The downloaded data does not match the checksum recorded at upload. The file was not saved."
+                        .to_string(),
                 );
-                last_emit_time = now;
-                last_emit_bytes = downloaded;
             }
         }
     }
@@ -4677,6 +4969,7 @@ impl<'a> InventoryMetadataReader<'a> {
                 mime = Some("application/octet-stream".to_string());
                 ext = None;
             }
+            let caption = crate::caption_meta::CaptionMeta::parse(msg.text());
             Ok(Some(FileMetadata {
                 id: file_id_i64,
                 folder_id,
@@ -4689,6 +4982,9 @@ impl<'a> InventoryMetadataReader<'a> {
                 encryption_state: enc_state.to_string(),
                 is_favorite,
                 is_pinned,
+                folder_path: caption.path,
+                sha256: caption.sha256,
+                split: caption.split,
             }))
         } else {
             Ok(None)
@@ -6306,6 +6602,7 @@ async fn cmd_upload_from_url_owned(
             protect_metadata,
             video_upload_mode,
             video_filename_caption,
+            None,
             None,
             Some(upload_reservation),
             app_handle,

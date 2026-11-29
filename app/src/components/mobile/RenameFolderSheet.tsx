@@ -1,6 +1,7 @@
 import { useState, useRef, useEffect } from 'react';
 import { Pencil } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
+import { Layer } from '../ui/Layer';
 
 interface RenameFolderSheetProps {
     folderId: number;
@@ -51,7 +52,7 @@ export function RenameFolderSheet({ folderId, currentName, onRename, onClose }: 
     };
 
     return (
-        <div
+        <Layer><div
             className="fixed inset-0 z-[200] flex items-end justify-center bg-black/50 backdrop-blur-sm"
             onClick={onClose}
         >
@@ -115,6 +116,6 @@ export function RenameFolderSheet({ folderId, currentName, onRename, onClose }: 
                     </button>
                 </div>
             </div>
-        </div>
+        </div></Layer>
     );
 }

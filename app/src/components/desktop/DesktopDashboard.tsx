@@ -53,6 +53,11 @@ import { markDesktopFrontendReady, markDesktopFrontendUnready, type DesktopNavig
 import { fileQueryKey, invalidateFolderFileQueries, refreshFolderFiles, updateFileQueryData } from '../../services/fileListRefresh';
 import { getAdjacentPreview, previewFileKey, samePreviewFile as sameFile } from '../../services/previewNavigation';
 import i18n from '../../i18n';
+import { Layer } from '../ui/Layer';
+import { emptySubfolders, expandMessageIds, filesAtPath, groupSplitFiles, groupVersions, rememberSubfolder } from '../../services/fileGrouping';
+import { PathBar } from './dashboard/PathBar';
+import { PathPromptDialog } from './dashboard/PathPromptDialog';
+import { DetailsPanel } from './dashboard/DetailsPanel';
 
 const LazyRenameFolderModal = lazy(() => import('./dashboard/RenameFolderModal').then(module => ({ default: module.RenameFolderModal })));
 const LazyShareDialog = lazy(() => import('./dashboard/ShareDialog').then(module => ({ default: module.ShareDialog })));
@@ -69,6 +74,7 @@ export function Dashboard({ onLogout }: { onLogout: () => void }) {
     const queryClient = useQueryClient();
     const { t } = useTranslation();
     const [workspaceKeys, setWorkspaceKeys] = useState<string[] | null>(null);
+    const [workspaceTab, setWorkspaceTab] = useState<'library' | 'cleanup' | 'storage' | 'activity'>('library');
     useEffect(() => {
         const organize = (event: Event) => setWorkspaceKeys((event as CustomEvent<{ keys: string[] }>).detail.keys);
         window.addEventListener(ORGANIZE_FILES_EVENT, organize);
@@ -126,6 +132,11 @@ export function Dashboard({ onLogout }: { onLogout: () => void }) {
     const [activeSmartView, setActiveSmartView] = useState<SmartView | null>('recents');
     const [insightSummary, setInsightSummary] = useState<{ scope: string; count: number; complete: boolean } | null>(null);
     const [searchTerm, setSearchTerm] = useState("");
+    // Subfolder inside the active Telegram folder (`a/b`, empty at the top).
+    const [subPath, setSubPath] = useState('');
+    const [subfolderVersion, setSubfolderVersion] = useState(0);
+    const [pathPrompt, setPathPrompt] = useState<'create' | 'move' | null>(null);
+    const [detailsOpen, setDetailsOpen] = useState(false);
     const [searchFilters, setSearchFilters] = useState<FileSearchFilters>(DEFAULT_SEARCH_FILTERS);
     const search = useGlobalFileSearch(searchTerm, searchFilters, accountId);
     const searchResults = search.results;
@@ -304,10 +315,26 @@ export function Dashboard({ onLogout }: { onLogout: () => void }) {
     });
 
     const filteringFiles = searchTerm.trim().length > 0 || searchFilters.type !== 'all' || searchFilters.size !== 'any' || searchFilters.date !== 'any';
+    // Split files show as one file and re-uploads as versions of one file.
+    const groupedFiles = useMemo(() => groupVersions(groupSplitFiles(allFiles)), [allFiles]);
+    const knownSubfolders = useMemo(() => {
+        if (activeSmartView) return [];
+        void subfolderVersion; // re-read remembered empty subfolders after a change
+        const paths = new Set(emptySubfolders(accountId, activeFolderId));
+        for (const file of groupedFiles) {
+            const parts = (file.folder_path ?? '').split('/').filter(Boolean);
+            for (let i = 1; i <= parts.length; i += 1) paths.add(parts.slice(0, i).join('/'));
+        }
+        return [...paths].sort();
+    }, [groupedFiles, accountId, activeFolderId, activeSmartView, subfolderVersion]);
     const displayedFiles = useMemo(() => {
-        if (searchFilters.scope === 'all') return searchResults;
-        return filterAndRankFiles(allFiles, searchTerm, searchFilters);
-    }, [allFiles, searchResults, searchTerm, searchFilters]);
+        if (searchFilters.scope === 'all') return groupSplitFiles(searchResults);
+        // Searching looks through every subfolder; browsing shows one level.
+        const source = activeSmartView || filteringFiles
+            ? groupedFiles
+            : filesAtPath(groupedFiles, subPath, knownSubfolders);
+        return filterAndRankFiles(source, searchTerm, searchFilters);
+    }, [groupedFiles, searchResults, searchTerm, searchFilters, activeSmartView, filteringFiles, subPath, knownSubfolders]);
     const isCrossFolderView = activeSmartView !== null
         || searchFilters.scope === 'all';
     useEffect(() => { if (isCrossFolderView) setSelectedIds([]); }, [isCrossFolderView]);
@@ -330,7 +357,7 @@ export function Dashboard({ onLogout }: { onLogout: () => void }) {
     });
 
 
-    const { uploadQueue, handleManualUpload, handleFolderUpload, handleDropUpload, handleUrlUpload, clearFinished: clearUploads, cancelAll: cancelUploads, pauseAll: pauseUploads, resumeAll: resumeUploads, cancelItem: cancelUploadItem, retryItem: retryUploadItem, retryFailed: retryFailedUploads, retryingFailed: retryingFailedUploads } = useFileUpload(activeFolderId, store, undefined, undefined, accountId ?? undefined);
+    const { uploadQueue, handleManualUpload, handleFolderUpload, handleDropUpload, handleUrlUpload, clearFinished: clearUploads, cancelAll: cancelUploads, pauseAll: pauseUploads, resumeAll: resumeUploads, cancelItem: cancelUploadItem, retryItem: retryUploadItem, retryFailed: retryFailedUploads, retryingFailed: retryingFailedUploads } = useFileUpload(activeFolderId, store, undefined, undefined, accountId ?? undefined, activeSmartView ? '' : subPath);
     const { downloadQueue, queueDownload, queueBulkDownload, clearFinished: clearDownloads, cancelAll: cancelDownloads, pauseAll: pauseDownloads, resumeAll: resumeDownloads, cancelItem: cancelDownloadItem, retryItem: retryDownloadItem } = useFileDownload(store, undefined, undefined, accountId ?? undefined);
 
     const {
@@ -380,7 +407,9 @@ export function Dashboard({ onLogout }: { onLogout: () => void }) {
         if (selectedIds.length === 1) {
             const selected = displayedFiles.find(f => f.id === selectedIds[0]);
             if (selected) {
-                if (selected.type === 'folder') {
+                if (selected.subpath) {
+                    setSubPath(selected.subpath);
+                } else if (selected.type === 'folder') {
                     setActiveFolderId(selected.id);
                 } else {
                     handlePreview(selected, displayedFiles);
@@ -401,6 +430,7 @@ export function Dashboard({ onLogout }: { onLogout: () => void }) {
         setPreviewContextFiles([]);
         setPreviewContextIndex(-1);
         setArchiveViewFile(null);
+        setSubPath('');
     }, [accountId, activeFolderId, activeSmartView]);
 
 
@@ -504,11 +534,116 @@ export function Dashboard({ onLogout }: { onLogout: () => void }) {
         onShowShortcuts: () => setShowShortcuts(true),
         enabled: !previewFile && !playingFile && !pdfFile && !archiveViewFile
             && !showMoveModal && !showSettings && !showShortcuts && !showHelp && workspaceKeys === null
-            && !showRemoteUpload && !shareFile && !bulkShareLinks
+            && !showRemoteUpload && !shareFile && !bulkShareLinks && !pathPrompt
             && settings.driveTourSeen
     });
 
+    const overlayOpen = Boolean(previewFile || playingFile || pdfFile || archiveViewFile || showMoveModal || showSettings
+        || showShortcuts || showHelp || workspaceKeys !== null || showRemoteUpload || shareFile || bulkShareLinks || pathPrompt);
+
+    useEffect(() => { setSelectedIds([]); lastClickedIndexRef.current = -1; }, [subPath]);
+
+    const moveToSubfolder = useCallback(async (files: TelegramFile[], path: string) => {
+        if (!accountId || !captureMutationScope()()) return;
+        const movable = files.filter(file => !file.subpath);
+        if (!movable.length) return;
+        const folders = new Set(movable.map(file => sourceFolder(file, activeFolderId)));
+        if (folders.size !== 1) { toast.info(t('operations.move_one_source')); return; }
+        const folderId = folders.values().next().value ?? null;
+        const ids = expandMessageIds(movable, movable.map(file => file.id));
+        try {
+            const moved = await invoke<number>('cmd_set_file_path', { folderId, messageIds: ids, path: path || null, ownerId: accountId });
+            setSelectedIds([]);
+            await invalidateFolderFileQueries(queryClient, folderId, accountId);
+            toast.success(t('v2.moved_to_subfolder', { count: moved ? movable.length : 0, path: path || t('v2.top_level') }));
+        } catch (error) {
+            toast.error(String(error));
+        }
+    }, [accountId, activeFolderId, captureMutationScope, queryClient, t]);
+
+    const createSubfolder = useCallback((name: string) => {
+        const path = [subPath, name].filter(Boolean).join('/');
+        rememberSubfolder(accountId, activeFolderId, path);
+        setSubfolderVersion(value => value + 1);
+        toast.success(t('v2.subfolder_created', { name }));
+    }, [accountId, activeFolderId, subPath, t]);
+
+    // Space opens a quick look at the selected file, `i` shows its details.
+    useEffect(() => {
+        const onKey = (event: KeyboardEvent) => {
+            const target = event.target as HTMLElement | null;
+            if (overlayOpen) return;
+            if (target && (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName))) return;
+            // Alt+Up goes to the parent subfolder, as in File Explorer.
+            if (event.altKey && event.key === 'ArrowUp' && subPath) {
+                event.preventDefault();
+                setSubPath(path => path.split('/').slice(0, -1).join('/'));
+                return;
+            }
+            if (event.ctrlKey || event.metaKey || event.altKey) return;
+            if (event.key === ' ' && selectedIds.length === 1) {
+                const selected = displayedFiles.find(file => file.id === selectedIds[0]);
+                if (!selected) return;
+                event.preventDefault();
+                handlePreview(selected, displayedFiles);
+            } else if (event.key === 'i' || event.key === 'I') {
+                event.preventDefault();
+                setDetailsOpen(open => !open);
+            }
+        };
+        window.addEventListener('keydown', onKey);
+        return () => window.removeEventListener('keydown', onKey);
+    });
+
+    // Files pasted with Ctrl+V upload into the open folder.
+    useEffect(() => {
+        const onPaste = (event: ClipboardEvent) => {
+            const target = event.target as HTMLElement | null;
+            if (overlayOpen || activeSmartView || !isConnected) return;
+            if (target && (target.isContentEditable || /^(INPUT|TEXTAREA)$/.test(target.tagName))) return;
+            const items = [...(event.clipboardData?.files ?? [])];
+            if (!items.length) return;
+            event.preventDefault();
+            void (async () => {
+                const paths: string[] = [];
+                for (const [index, item] of items.entries()) {
+                    try {
+                        const bytes = Array.from(new Uint8Array(await item.arrayBuffer()));
+                        const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+                        const name = item.name && item.name !== 'image.png' ? item.name : `Pasted ${stamp}${index ? `-${index}` : ''}.${(item.type.split('/')[1] || 'bin').replace('jpeg', 'jpg')}`;
+                        paths.push(await invoke<string>('cmd_stage_pasted_file', { name, bytes }));
+                    } catch (error) {
+                        toast.error(String(error));
+                    }
+                }
+                if (paths.length) await handleDropUpload(paths);
+            })();
+        };
+        window.addEventListener('paste', onPaste);
+        return () => window.removeEventListener('paste', onPaste);
+    });
+
+    // Files sent from the Windows "Send to" menu.
+    useEffect(() => {
+        if (!isConnected || !accountId) return;
+        let disposed = false;
+        let stop: (() => void) | undefined;
+        const take = () => {
+            void invoke<string[]>('cmd_take_external_files').then(paths => {
+                if (!disposed && paths.length) void handleDropUpload(paths);
+            }).catch(() => undefined);
+        };
+        take();
+        void listen('external-files', take).then(unlisten => { if (disposed) unlisten(); else stop = unlisten; });
+        return () => { disposed = true; stop?.(); };
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [isConnected, accountId]);
+
     const handlePreview = (file: TelegramFile, orderedFiles?: TelegramFile[], localPath?: string) => {
+        if (file.subpath) {
+            setSubPath(file.subpath);
+            return;
+        }
         setLocalPreview(localPath ? { key: previewFileKey(file), path: localPath } : null);
         if (localPath && !isMediaFile(file.name) && !isPdfFile(file.name) && !isImageFile(file.name)) {
             setPlayingFile(null); setPreviewFile(null); setPdfFile(null); setArchiveViewFile(null);
@@ -660,6 +795,11 @@ export function Dashboard({ onLogout }: { onLogout: () => void }) {
             if (!drag || drag.ownerId !== accountId || !drag.isCurrent()) return;
             const fileIds = drag.fileIds;
             const targetFolderId = over.data.current?.folderId;
+            if (overKind === 'content-folder' && typeof targetFolderId === 'number' && targetFolderId < 0) {
+                const entry = displayedFiles.find(file => file.id === targetFolderId);
+                if (entry?.subpath) await moveToSubfolder(drag.files, entry.subpath);
+                return;
+            }
             const isFolderTarget = overKind === 'sidebar-folder' || overKind === 'content-folder';
             if (isFolderTarget && Array.isArray(fileIds) && (targetFolderId === null || typeof targetFolderId === 'number')) {
                 await handleMoveFiles(drag.files, targetFolderId, () => setSelectedIds([]), true);
@@ -873,6 +1013,7 @@ export function Dashboard({ onLogout }: { onLogout: () => void }) {
                 onUpdateGroup={handleUpdateGroup}
                 onDeleteGroup={handleDeleteGroup}
                 createFolderRequest={createFolderRequest}
+                onOpenLibraryPage={page => { if (page === 'transfers') { setTransferCenterOpenRequest(value => value + 1); return; } setWorkspaceTab(page); setWorkspaceKeys([]); }}
                 activeSmartView={activeSmartView}
                 onSmartViewChange={setActiveSmartView}
             />
@@ -884,6 +1025,7 @@ export function Dashboard({ onLogout }: { onLogout: () => void }) {
                     fileCount={displayedFiles.length}
                     selectedIds={selectedIds}
                     onShowMoveModal={handleOpenBulkMove}
+                    onMoveToSubfolder={isCrossFolderView ? undefined : () => setPathPrompt('move')}
                     onBulkDownload={handleBulkDownload}
                     onBulkDelete={handleBulkDelete}
                     onBulkShare={handleBulkShare}
@@ -926,6 +1068,16 @@ export function Dashboard({ onLogout }: { onLogout: () => void }) {
                         </button>}
                     </div>
                 )}
+                {!activeSmartView && !search.enabled && (
+                    <PathBar
+                        rootName={currentFolderName}
+                        path={subPath}
+                        onNavigate={setSubPath}
+                        onNewSubfolder={filteringFiles ? undefined : () => setPathPrompt('create')}
+                        detailsOpen={detailsOpen}
+                        onToggleDetails={() => setDetailsOpen(open => !open)}
+                    />
+                )}
                 <FileExplorer
                     key={accountId ?? 'signed-out'}
                     folders={folders}
@@ -942,7 +1094,7 @@ export function Dashboard({ onLogout }: { onLogout: () => void }) {
                     onPreview={handlePreview}
                     onManualUpload={handleManualUpload}
                     onFolderUpload={handleFolderUpload}
-                    showFolderUpload={settings.zipFolders}
+                    showFolderUpload
                     onToggleSelection={handleToggleSelection}
                     onShare={setShareFile}
                     onRename={handleRename}
@@ -958,7 +1110,38 @@ export function Dashboard({ onLogout }: { onLogout: () => void }) {
                 />
             </section>
 
-            {workspaceKeys !== null && <LazyFeatureBoundary><LazyWorkspaceHub folders={folders} initialKeys={workspaceKeys} onClose={() => setWorkspaceKeys(null)} onOpen={(file, orderedFiles, localPath) => handlePreview(file, orderedFiles, localPath)} onFolder={id => { setWorkspaceKeys(null); setActiveSmartView(null); setActiveFolderId(id); }} /></LazyFeatureBoundary>}
+            {detailsOpen && (
+                <DetailsPanel
+                    file={selectedIds.length === 1 ? displayedFiles.find(file => file.id === selectedIds[0]) ?? null : null}
+                    selectedCount={selectedIds.length}
+                    locationName={currentFolderName}
+                    onDownload={file => queueDownload(file.id, file.name, sourceFolder(file, activeFolderId), file.size)}
+                    onClose={() => setDetailsOpen(false)}
+                />
+            )}
+            {pathPrompt === 'create' && (
+                <PathPromptDialog
+                    title={t('v2.new_subfolder')}
+                    description={t('v2.new_subfolder_hint')}
+                    confirmText={t('v2.create')}
+                    onSubmit={createSubfolder}
+                    onClose={() => setPathPrompt(null)}
+                />
+            )}
+            {pathPrompt === 'move' && (
+                <PathPromptDialog
+                    title={t('v2.move_to_subfolder')}
+                    description={t('v2.move_to_subfolder_hint')}
+                    initialValue={subPath}
+                    suggestions={knownSubfolders}
+                    allowEmpty
+                    confirmText={t('v2.move')}
+                    onSubmit={path => moveToSubfolder(displayedFiles.filter(file => selectedIds.includes(file.id)), path)}
+                    onClose={() => setPathPrompt(null)}
+                />
+            )}
+
+            {workspaceKeys !== null && <LazyFeatureBoundary><LazyWorkspaceHub folders={folders} initialKeys={workspaceKeys} initialTab={workspaceTab} onClose={() => { setWorkspaceKeys(null); setWorkspaceTab('library'); }} onOpen={(file, orderedFiles, localPath) => handlePreview(file, orderedFiles, localPath)} onFolder={id => { setWorkspaceKeys(null); setActiveSmartView(null); setActiveFolderId(id); }} /></LazyFeatureBoundary>}
 
             {previewFile && (
                 <LazyFeatureBoundary key={`preview:${previewFileKey(previewFile)}`}>
@@ -1073,7 +1256,7 @@ export function Dashboard({ onLogout }: { onLogout: () => void }) {
 
             {/* Bulk Share Results Modal */}
             {bulkShareLinks && (
-                <div
+                <Layer><div
                     className="fixed inset-0 z-[200] flex items-center justify-center bg-black/60 backdrop-blur-sm"
                     onClick={() => setBulkShareLinks(null)}
                 >
@@ -1145,7 +1328,7 @@ export function Dashboard({ onLogout }: { onLogout: () => void }) {
                             {i18n.t("settings.done")}
                         </button>
                     </div>
-                </div>
+                </div></Layer>
             )}
                 <DragOverlay dropAnimation={null}>
                     {internalDrag && internalDrag.ownerId === accountId && (

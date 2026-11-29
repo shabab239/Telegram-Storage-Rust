@@ -3,6 +3,7 @@ import { CheckCircle2, Sparkles, X } from 'lucide-react';
 import { useModalFocus } from '../../hooks/useModalFocus';
 import type { WhatsNewDetails } from '../../services/updateReliability';
 import {useTranslation} from 'react-i18next';
+import { Layer } from '../ui/Layer';
 
 export function WhatsNewDialog({ details, onClose }: { details: WhatsNewDetails; onClose: () => void }) {
     const {t} = useTranslation();
@@ -10,7 +11,7 @@ export function WhatsNewDialog({ details, onClose }: { details: WhatsNewDetails;
     useModalFocus(panelRef, onClose);
 
     return (
-        <div className="fixed inset-0 z-[80] flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm" role="presentation">
+        <Layer><div className="fixed inset-0 z-[80] flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm" role="presentation">
             <div ref={panelRef} role="dialog" aria-modal="true" aria-labelledby="whats-new-title" tabIndex={-1} className="w-full max-w-lg rounded-overlay border border-app-border bg-app-surface p-6 text-app-text shadow-2xl">
                 <div className="flex items-start justify-between gap-4">
                     <div className="flex items-center gap-3">
@@ -28,6 +29,6 @@ export function WhatsNewDialog({ details, onClose }: { details: WhatsNewDetails;
                 <div className="mt-4 flex items-center gap-2 text-xs text-app-text-secondary"><CheckCircle2 className="h-4 w-4 text-app-success" />{t('runtime.update_verified')}</div>
                 <button type="button" onClick={onClose} className="quiet-control mt-6 w-full rounded-control bg-app-accent px-4 py-2.5 text-sm font-semibold text-white hover:opacity-90">{t("auth.continue")}</button>
             </div>
-        </div>
+        </div></Layer>
     );
 }

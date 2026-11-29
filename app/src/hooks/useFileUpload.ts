@@ -65,9 +65,12 @@ export function useFileUpload(
     androidNetworkAvailable = true,
     androidWaitingReason = 'Waiting for a network connection',
     ownerId?: string,
+    activeFolderPath = '',
 ) {
     const { t } = useTranslation();
     const ownerRef = useRef(ownerId);
+    const folderPathRef = useRef(activeFolderPath);
+    folderPathRef.current = activeFolderPath;
     ownerRef.current = ownerId;
     const capture = useActionScope(ownerId ?? null);
     const isCurrent = capture();
@@ -578,7 +581,9 @@ export function useFileUpload(
         paths: string[],
         destinationFolderId: number | null = activeFolderId,
         actionOwnerId: string | undefined = ownerId,
+        folderPaths?: string[],
     ): Promise<number> => {
+        const basePath = folderPathRef.current;
         if (!paths || paths.length === 0) return 0;
         if (!isCurrent() || !actionOwnerId || ownerRef.current !== actionOwnerId) throw new Error("ACCOUNT_CHANGED");
         const protection = await chooseAndStageProtection(paths.length);
@@ -614,6 +619,7 @@ export function useFileUpload(
                 settings.videoUploadMode,
             ),
             videoFilenameCaption: settings.videoFilenameCaption,
+            folderPath: folderPaths?.[index] ?? basePath,
         }));
         requireCurrent();
         await enqueueUploadItems(newItems);
@@ -741,6 +747,7 @@ export function useFileUpload(
                     tempZipPath: androidStaged ? undefined : zipPath,
                     androidStaged: androidStaged || undefined,
                     protection: protection[0],
+                    folderPath: folderPathRef.current || undefined,
                 };
                 if (!isCurrent()) {
                     await cleanupResumableSource(item);
@@ -754,7 +761,22 @@ export function useFileUpload(
                 toast.error(userFacingError(e, t));
             }
         } else {
-            toast.info(`Folder upload without zipping is not supported. Enable "Zip folders before upload" in Settings.`);
+            // Upload every file and keep the folder layout as subfolders.
+            try {
+                const entries = await invoke<{ path: string; dir: string }[]>('cmd_list_folder_files', { folderPath });
+                requireCurrent();
+                if (entries.length === 0) {
+                    toast.info(t('notifications.folder_empty'));
+                    return;
+                }
+                const base = folderPathRef.current;
+                const paths = entries.map(entry => entry.path);
+                const targets = entries.map(entry => [base, folderName, entry.dir].filter(Boolean).join('/'));
+                await queueFiles(paths, destinationFolderId, actionOwnerId, targets);
+            } catch (e) {
+                if (!isCurrent()) return;
+                toast.error(userFacingError(e, t));
+            }
         }
     };
 

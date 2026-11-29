@@ -11,6 +11,7 @@ import { useModalFocus } from '../../../hooks/useModalFocus';
 import { userFacingError } from '../../../services/userFacingError';
 import { invalidateFolderFileQueries } from '../../../services/fileListRefresh';
 import i18n from '../../../i18n';
+import { Layer } from '../../ui/Layer';
 
 interface ArchiveViewerModalProps {
     file: TelegramFile;
@@ -317,7 +318,7 @@ export function ArchiveViewerModal({
     const dirCount = entries?.filter(e => e.is_dir).length ?? 0;
 
     return (
-        <div
+        <Layer><div
             className="fixed inset-0 z-[200] flex items-center justify-center bg-app-overlay p-4 backdrop-blur-sm"
             onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}
         >
@@ -611,7 +612,7 @@ export function ArchiveViewerModal({
                     </button>
                 </div>
             </div>
-        </div>
+        </div></Layer>
     );
 }
 

@@ -16,6 +16,27 @@ export interface TelegramFile {
   is_pinned?: boolean;
   last_opened_at?: number;
   offline_available?: boolean;
+  /** Subfolder path inside the Telegram folder (`a/b`), from the caption. */
+  folder_path?: string;
+  /** SHA-256 recorded at upload. */
+  sha256?: string;
+  /** Set on each piece of a file stored in parts. */
+  split?: SplitInfo;
+  /** For a grouped split file: every piece's message id, in order. */
+  piece_ids?: number[];
+  /** For a grouped split file: false when a piece is missing. */
+  pieces_complete?: boolean;
+  /** For a subfolder entry: its full path. */
+  subpath?: string;
+  /** Older uploads with the same name in the same place, newest first. */
+  versions?: TelegramFile[];
+}
+
+export interface SplitInfo {
+  group: string;
+  index: number;
+  count: number;
+  total: number;
 }
 
 export type SmartView = 'recents' | 'favorites' | 'pinned' | 'offline' | 'large' | 'old' | 'duplicates';

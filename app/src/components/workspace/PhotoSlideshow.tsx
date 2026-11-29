@@ -7,6 +7,7 @@ import type { WorkspaceFile } from '../../services/workspace';
 import { useModalFocus } from '../../hooks/useModalFocus';
 import { shouldHandleMediaShortcut } from '../../services/mediaKeyboard';
 import { Select } from '../ui/FormControls';
+import { Layer } from '../ui/Layer';
 
 interface PhotoSlideshowProps {
     ownerId: string;
@@ -119,7 +120,7 @@ export function PhotoSlideshow({ ownerId, files, initialKey, autoPlay = false, o
     useEffect(() => { if (files.length === 0) onClose(); }, [files.length, onClose]);
 
     if (!file) return null;
-    return <div ref={panel} role="dialog" aria-modal="true" aria-label={t(autoPlay ? 'workspace.slideshow' : 'workspace.image_viewer')} tabIndex={-1} className="fixed inset-0 z-[90] flex flex-col bg-black text-white">
+    return <Layer><div ref={panel} role="dialog" aria-modal="true" aria-label={t(autoPlay ? 'workspace.slideshow' : 'workspace.image_viewer')} tabIndex={-1} className="fixed inset-0 z-[90] flex flex-col bg-black text-white">
         <header className="flex items-center gap-3 px-4 pt-[max(1rem,env(safe-area-inset-top))]">
             <div className="min-w-0 flex-1"><p className="truncate text-sm">{file.name}</p><p className="text-xs text-white/60" aria-live="polite">{index + 1} / {files.length}</p></div>
             <button type="button" aria-label={t('workspace.favorite_file', { name: file.name })} aria-pressed={file.is_favorite} onClick={() => onFavorite(file)} className="min-h-11 min-w-11 rounded-xl hover:bg-white/10"><Star className={`mx-auto h-5 w-5 ${file.is_favorite ? 'fill-amber-400 text-amber-400' : ''}`} /></button>
@@ -153,5 +154,5 @@ export function PhotoSlideshow({ ownerId, files, initialKey, autoPlay = false, o
                 <span className="playback-select-wrap"><Select aria-label={t('workspace.interval')} className="playback-select min-h-11" value={seconds} onChange={event => setSeconds(Number(event.target.value))}>{[3, 5, 10, 20].map(value => <option key={value} value={value}>{t('workspace.seconds', { count: value })}</option>)}</Select><ChevronDown aria-hidden="true" className="playback-select-chevron" /></span>
             </label>
         </footer>
-    </div>;
+    </div></Layer>;
 }

@@ -75,6 +75,7 @@ export interface DesktopTransferRequest {
     tempZipPath?: string;
     totalBytes?: number;
     initialStatus?: TransferStatus;
+    folderPath?: string;
 }
 
 const uploadStatus = (status: TransferStatus): QueueItem['status'] => {
@@ -151,6 +152,7 @@ export const uploadItemToTransferRequest = (item: QueueItem): DesktopTransferReq
     tempZipPath: item.tempZipPath,
     totalBytes: item.totalBytes,
     initialStatus: normalizeInitialStatus(item.status),
+    folderPath: item.folderPath || undefined,
 });
 
 export const downloadItemToTransferRequest = (item: DownloadItem): DesktopTransferRequest => ({

@@ -2,6 +2,7 @@ import { useState, useRef, useEffect, useId } from 'react';
 import { Pencil, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { useModalFocus } from '../../../hooks/useModalFocus';
+import { Layer } from '../../ui/Layer';
 
 interface RenameFolderModalProps {
     folderId: number;
@@ -51,7 +52,7 @@ export function RenameFolderModal({ folderId, currentName, onRename, onClose }: 
     };
 
     return (
-        <div
+        <Layer><div
             className="fixed inset-0 z-[250] flex items-center justify-center bg-black/50 backdrop-blur-sm"
             onClick={onClose}
         >
@@ -117,6 +118,6 @@ export function RenameFolderModal({ folderId, currentName, onRename, onClose }: 
                     </button>
                 </div>
             </div>
-        </div>
+        </div></Layer>
     );
 }

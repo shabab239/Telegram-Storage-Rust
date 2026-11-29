@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { TelegramFolder } from '../../../types';
 import { toast } from 'sonner';
 import { useModalFocus } from '../../../hooks/useModalFocus';
+import { Layer } from '../../ui/Layer';
 
 interface RemoteUploadModalProps {
     isOpen: boolean;
@@ -38,7 +39,7 @@ export function RemoteUploadModal({ isOpen, onClose, folders, onUpload }: Remote
     };
 
     return (
-        <div className="fixed inset-0 z-[200] flex items-center justify-center bg-app-overlay p-4 backdrop-blur-sm" onClick={onClose}>
+        <Layer><div className="fixed inset-0 z-[200] flex items-center justify-center bg-app-overlay p-4 backdrop-blur-sm" onClick={onClose}>
             <form
                 ref={panelRef}
                 role="dialog"
@@ -108,6 +109,6 @@ export function RemoteUploadModal({ isOpen, onClose, folders, onUpload }: Remote
                     </button>
                 </div>
             </form>
-        </div>
+        </div></Layer>
     );
 }

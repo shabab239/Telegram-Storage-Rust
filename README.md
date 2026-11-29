@@ -18,13 +18,16 @@ Organize, upload, preview, stream, sync and share the files you keep in Saved Me
 ## Features
 
 - **Your Telegram as a drive.** Saved Messages and private channels show up as folders. No extra server, no subscription: files live in your own Telegram account.
-- **Files and folders.** Grid and list views, search, sorting, multi-select, bulk move/copy/delete, drag and drop, folder groups, whole-folder uploads (optionally as one ZIP) and uploads straight from a URL.
-- **Reliable transfers.** Upload and download queues survive restarts and crashes. Pause, resume, retry, bandwidth limits, strict upload order and automatic handling of Telegram's rate limits. Runs from the tray with native notifications.
+- **Files and folders.** List and grid views, subfolders inside every folder, search across all folders, sorting, multi-select with a floating action bar, bulk move/copy/delete, drag and drop, folder groups, whole-folder uploads that keep their layout (or one ZIP) and uploads straight from a URL.
+- **No 2 GB wall.** Files larger than Telegram's per-file limit are split into parts on upload and shown, downloaded and streamed as one file again.
+- **Versions and integrity.** Re-uploading a file keeps the older copies as versions. Every upload records a SHA-256 checksum and downloads are checked against it. A details panel (`i`) shows size, place, hash, parts and versions; `Space` gives a quick look.
+- **Fast, reliable transfers.** Uploads and downloads use several Telegram connections at once on the session you already have. Queues survive restarts and crashes. Pause, resume, retry, bandwidth limits, strict upload order and automatic handling of Telegram's rate limits. Runs from the tray with native notifications.
 - **Preview everything.** Images, PDFs, audio, HEIC photos, and video that streams while it downloads (HLS/fMP4 fallbacks for formats the player can't take directly). Browse and extract ZIP, RAR and 7z archives without downloading them first.
 - **Folder Sync (desktop).** Two-way sync between a local folder and a channel, with explicit conflict handling and a guard against mass deletions. Read the [Folder Sync guide](SYNC_GUIDE.md) first.
 - **Client-side encryption (beta).** Optional TDENC2 encryption (XChaCha20-Poly1305): Telegram only ever receives ciphertext. Local vault, per-file passphrases and recovery bundles. See the [format spec](Docs/TDENC2_FORMAT.md). Not independently audited, and a lost passphrase cannot be recovered.
 - **Local integrations (desktop, off by default).** REST API on `127.0.0.1:8550`, WebDAV on `127.0.0.1:8551` (mount it as a network drive) and password-protected local share links. See the [REST API reference](REST_API_Documentation.md) and the [WebDAV guide](WEBDAV_GUIDE.md).
-- **Sign in your way.** QR code or phone number and code, with two-step verification and accounts on any Telegram data center.
+- **Sign in your way.** QR code or phone number and code, with two-step verification and accounts on any Telegram data center. Keep several accounts signed in and switch between them.
+- **Fits into Windows.** Right-click files and choose **Send to > Telegram Storage**, paste files with `Ctrl V`, or map the WebDAV server as a drive letter.
 - **Android and Android TV.** The same app on phones, tablets and TV, with a foreground transfer service and a TV-friendly focus layout.
 - **Make it yours.** Light and dark themes, presets and a custom theme editor, 24 languages with right-to-left support, SOCKS5 and HTTP proxies.
 - **Clean by design.** No ads, no paywalls, no analytics, no crash reports, no account server. Every feature is on.

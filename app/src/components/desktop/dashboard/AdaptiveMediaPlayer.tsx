@@ -14,6 +14,7 @@ import { shouldHandleMediaShortcut } from '../../../services/mediaKeyboard';
 import type { DesktopPlayback } from '../../../hooks/useDesktopPlayback';
 import { PlaybackControls } from '../playback/PlaybackControls';
 import i18n from '../../../i18n';
+import { Layer } from '../../ui/Layer';
 
 interface AdaptiveMediaPlayerProps {
     file: TelegramFile;
@@ -950,7 +951,7 @@ export function AdaptiveMediaPlayer({
     const effectiveQuality: StreamingQuality = isHlsMode ? (hlsQuality || 'original') : currentQuality;
 
     return (
-        <div
+        <Layer><div
             className={`viewer-overlay fixed inset-0 z-[200] animate-in fade-in duration-150 ${isFullscreen ? 'p-0' : 'flex items-center justify-center p-4'}`}
             onClick={onClose}
         >
@@ -1336,6 +1337,6 @@ export function AdaptiveMediaPlayer({
                     </span>
                 </div>}
             </div>
-        </div>
+        </div></Layer>
     );
 }

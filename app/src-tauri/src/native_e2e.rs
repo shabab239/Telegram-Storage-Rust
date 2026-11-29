@@ -754,6 +754,9 @@ fn fixture_asset(
             encryption_state: request["protection"].as_str().unwrap_or("plain").into(),
             is_favorite: false,
             is_pinned: false,
+            folder_path: None,
+            sha256: None,
+            split: None,
         },
     };
     let source = FileAssetSource {
@@ -901,6 +904,9 @@ impl crate::local_search::Source for InventorySearchSource {
                             encryption_state: "plain".into(),
                             is_favorite: overlay.favorite,
                             is_pinned: overlay.pinned,
+                            folder_path: None,
+                            sha256: None,
+                            split: None,
                         },
                     });
                 }
@@ -3333,6 +3339,9 @@ impl Driver {
                         encryption_state: request["protection"].as_str().unwrap_or("plain").into(),
                         is_favorite: false,
                         is_pinned: false,
+                        folder_path: None,
+                        sha256: None,
+                        split: None,
                     },
                 };
                 let store = Store::open(&account.root, account.owner)?;

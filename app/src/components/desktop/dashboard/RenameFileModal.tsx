@@ -2,6 +2,7 @@ import { useState, useRef, useEffect, useId } from 'react';
 import { Pencil, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { useModalFocus } from '../../../hooks/useModalFocus';
+import { Layer } from '../../ui/Layer';
 
 interface RenameFileModalProps {
     fileName: string;
@@ -49,7 +50,7 @@ export function RenameFileModal({ fileName, onRename, onClose }: RenameFileModal
     };
 
     return (
-        <div
+        <Layer><div
             className="fixed inset-0 z-[250] flex items-center justify-center bg-black/50 backdrop-blur-sm"
             onClick={onClose}
         >
@@ -109,6 +110,6 @@ export function RenameFileModal({ fileName, onRename, onClose }: RenameFileModal
                     </button>
                 </div>
             </div>
-        </div>
+        </div></Layer>
     );
 }

@@ -16,7 +16,8 @@
     "sync.conflict.title",
     "sync.conflict.keep_local",
     "sync.conflict.keep_remote",
-    "sync.conflict.keep_both"
+    "sync.conflict.keep_both",
+    "v2.windows_integration"
   ],
   "tokens": [
     "Telegram Storage",
@@ -81,10 +82,14 @@
     ],
     "de": [
       "common.system",
-      "settings.color_hover"
+      "settings.color_hover",
+      "v2.details"
     ],
     "pl-PL": [
       "common.system"
+    ],
+    "fr": [
+      "v2.protection"
     ]
   }
 }

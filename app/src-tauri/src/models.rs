@@ -76,6 +76,15 @@ pub struct FileMetadata {
     pub is_favorite: bool,
     #[serde(default)]
     pub is_pinned: bool,
+    /// Subfolder path inside the folder (see `caption_meta`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub folder_path: Option<String>,
+    /// SHA-256 of the stored bytes, when the uploader recorded it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sha256: Option<String>,
+    /// Set when this message is one piece of a split file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub split: Option<crate::caption_meta::SplitMarker>,
 }
 
 fn default_encryption_state() -> String {

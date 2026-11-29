@@ -3,6 +3,7 @@ import i18n from '../../../i18n';
 import { useCallback, useRef } from 'react';
 import { Command, X } from 'lucide-react';
 import { useModalFocus } from '../../../hooks/useModalFocus';
+import { Layer } from '../../ui/Layer';
 
 const shortcuts = [
     { keys: '⌘/Ctrl F', labelKey: 'shortcut_labels.search' },
@@ -22,7 +23,7 @@ export function KeyboardShortcutsDialog({ onClose }: { onClose: () => void }) {
     const close = useCallback(onClose, [onClose]);
     useModalFocus(panelRef, close);
     return (
-        <div className="fixed inset-0 z-[220] flex items-center justify-center bg-app-overlay p-4 backdrop-blur-sm" onMouseDown={onClose}>
+        <Layer><div className="fixed inset-0 z-[220] flex items-center justify-center bg-app-overlay p-4 backdrop-blur-sm" onMouseDown={onClose}>
             <div ref={panelRef} role="dialog" aria-modal="true" aria-labelledby="shortcut-title" tabIndex={-1} className="quiet-raised w-[min(520px,calc(100vw-2rem))] overflow-hidden" onMouseDown={(event) => event.stopPropagation()}>
                 <header className="flex items-center justify-between border-b border-app-border-subtle px-5 py-4">
                     <h2 id="shortcut-title" className="flex items-center gap-2 text-base font-semibold text-app-text"><Command className="h-4 w-4 text-app-accent" />{i18n.t('ui_copy.keyboard_shortcuts')}</h2>
@@ -37,6 +38,6 @@ export function KeyboardShortcutsDialog({ onClose }: { onClose: () => void }) {
                     ))}
                 </div>
             </div>
-        </div>
+        </div></Layer>
     );
 }

@@ -16,6 +16,7 @@ import { AccessTransparencyDialog, type LocalAccessService } from '../../shared/
 import { getDetailedTranscodeCache, transcodeCacheErrorMessage } from '../../../services/transcodeCacheClient';
 import { formatBytes } from '../../../utils';
 import { SettingsRow, SettingsStepper, SettingsToggle } from './settings/SettingsControls';
+import { AccountsSettings, MapDriveSettings, SendToSettings } from './settings/ExtraSettings';
 import { AboutSettingsTab, AdvancedSettingsTab, EncryptionSettingsTab, GeneralSettingsTab, PrivacySettingsTab, ProxySettingsTab, SharingSettingsTab, ThemeSettingsTab, VpnSettingsTab, WebDavSettingsTab } from './settings/SettingsTabs';
 import { FfmpegInstallNotice } from '../../shared/FfmpegInstallNotice';
 import { SyncSettingsPanel } from '../sync/SyncSettingsPanel';
@@ -27,6 +28,7 @@ import { BandwidthSettings } from './settings/BandwidthSettings';
 import { applyProxySettings, applyVpnSettings, clearProxyPassword } from '../../../services/networkSettings';
 import { useMotionPolicy } from '../../../context/MotionContext';
 import { MotionPane } from '../../shared/MotionPane';
+import { Layer } from '../../ui/Layer';
 
 interface SettingsModalProps {
     ownerId: string | null;
@@ -676,8 +678,8 @@ function OwnedSettingsModal({ ownerId, isOpen, onClose, initialTab = 'general' }
     return (
         <AnimatePresence initial={false}>
             {isOpen && (
-                <MotionPane overlay
-                    className="fixed inset-0 z-[100] flex items-center justify-center bg-app-overlay p-3 sm:p-6 backdrop-blur-sm"
+                <Layer><MotionPane overlay
+                    className="fixed inset-0 z-[100] flex bg-app-canvas"
                     onClick={onClose}
                 >
                     <motion.div
@@ -691,7 +693,7 @@ function OwnedSettingsModal({ ownerId, isOpen, onClose, initialTab = 'general' }
                         exit={{ opacity: 0 }}
                         transition={transition(160)}
                         data-ui-motion="settings-dialog"
-                        className="quiet-raised settings-modal flex h-[min(760px,calc(100dvh-1.5rem))] w-[min(920px,calc(100vw-1.5rem))] flex-col overflow-hidden sm:h-[min(760px,calc(100dvh-3rem))] sm:w-[min(920px,calc(100vw-3rem))]"
+                        className="settings-modal settings-page flex h-full w-full flex-col overflow-hidden bg-app-canvas"
                         onClick={e => e.stopPropagation()}
                     >
                         {/* Header */}
@@ -753,11 +755,13 @@ function OwnedSettingsModal({ ownerId, isOpen, onClose, initialTab = 'general' }
                                 </div>
                             )}
                             <AnimatePresence mode="sync" initial={false}>
-                                <MotionPane key={activeTab} label={tabLabel(activeTab)} className="w-full">
+                                <MotionPane key={activeTab} label={tabLabel(activeTab)} className="mx-auto w-full max-w-3xl">
                                     {<h3 className="mb-4 text-app-title font-semibold text-app-text">{tabLabel(activeTab)}</h3>}
 
                                 {activeTab === 'general' && (
                                     <GeneralSettingsTab>
+                            <AccountsSettings />
+                            <SendToSettings />
 
                             <section className="settings-group">
                                 <h3 className="flex items-center gap-2"><Languages className="h-3.5 w-3.5" aria-hidden="true" />{t('settings.language_region')}</h3>
@@ -1894,6 +1898,7 @@ function OwnedSettingsModal({ ownerId, isOpen, onClose, initialTab = 'general' }
                                                 )}
                                             </>
                                         )}
+                                        {webDavSettings.supported && webDavSettings.running && <MapDriveSettings url={generatedWebDavUrl} />}
                                     </WebDavSettingsTab>
                                 )}
 
@@ -2046,7 +2051,7 @@ function OwnedSettingsModal({ ownerId, isOpen, onClose, initialTab = 'general' }
                             </button>
                         </div>
                     </motion.div>
-                </MotionPane>
+                </MotionPane></Layer>
             )}
             {isOpen && accessTransparency && <AccessTransparencyDialog service={accessTransparency} onClose={() => setAccessTransparency(null)} />}
         </AnimatePresence>

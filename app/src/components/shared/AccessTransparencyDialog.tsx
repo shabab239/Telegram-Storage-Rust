@@ -3,6 +3,7 @@ import i18n from '../../i18n';
 import { useRef } from 'react';
 import { AlertTriangle, KeyRound, Network, ShieldCheck, X } from 'lucide-react';
 import { useModalFocus } from '../../hooks/useModalFocus';
+import { Layer } from '../ui/Layer';
 
 export type LocalAccessService = 'webdav' | 'rest';
 
@@ -13,7 +14,7 @@ export function AccessTransparencyDialog({ service, onClose }: { service: LocalA
   const isWebDav = service === 'webdav';
 
   return (
-    <div className="fixed inset-0 z-[290] flex items-center justify-center bg-app-overlay p-4 backdrop-blur-sm" onMouseDown={onClose}>
+    <Layer><div className="fixed inset-0 z-[290] flex items-center justify-center bg-app-overlay p-4 backdrop-blur-sm" onMouseDown={onClose}>
       <div ref={panelRef} role="dialog" aria-modal="true" aria-labelledby="local-access-title" tabIndex={-1} className="quiet-raised w-[min(540px,calc(100vw-2rem))] overflow-hidden" onMouseDown={event => event.stopPropagation()}>
         <header className="flex items-center justify-between border-b border-app-border-subtle px-5 py-4">
           <h2 id="local-access-title" className="flex items-center gap-2 text-base font-semibold text-app-text"><Network className="h-5 w-5 text-app-accent" aria-hidden="true" />{isWebDav ? i18n.t('access_copy.webdav_title') : i18n.t('access_copy.rest_title')}</h2>
@@ -27,6 +28,6 @@ export function AccessTransparencyDialog({ service, onClose }: { service: LocalA
         </div>
         <footer className="flex justify-end border-t border-app-border-subtle px-5 py-4"><button type="button" onClick={onClose} className="quiet-control bg-app-accent px-4 py-2 text-sm font-semibold text-app-accent-contrast">{i18n.t('ui_copy.understood')}</button></footer>
       </div>
-    </div>
+    </div></Layer>
   );
 }

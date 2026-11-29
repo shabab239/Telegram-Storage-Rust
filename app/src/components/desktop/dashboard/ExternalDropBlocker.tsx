@@ -7,6 +7,7 @@ import { useTranslation } from 'react-i18next';
 
 import type { DropUploadResult } from '../../../types';
 import { DragDropOverlay } from './DragDropOverlay';
+import { Layer } from '../../ui/Layer';
 
 interface ExternalDropBlockerProps {
     currentFolderName: string;
@@ -153,7 +154,7 @@ export function ExternalDropBlocker({
 
             <>
                 {enabled && showFallback && (
-                    <div
+                    <Layer><div
                         className="fixed inset-0 z-[200] flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm"
                         onClick={() => setShowFallback(false)}
                     >
@@ -193,7 +194,7 @@ export function ExternalDropBlocker({
                                 </div>
                             </div>
                         </div>
-                    </div>
+                    </div></Layer>
                 )}
             </>
         </>

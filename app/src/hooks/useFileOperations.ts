@@ -13,6 +13,7 @@ import { TelegramFile } from '../types';
 import { updateFileQueryData, invalidateOwnedFileQueries } from '../services/fileListRefresh';
 import { userFacingError } from '../services/userFacingError';
 import { useTranslation } from 'react-i18next';
+import { messageIdsOf } from '../services/fileGrouping';
 
 export function useFileOperations(
     activeFolderId: number | null,
@@ -42,13 +43,14 @@ export function useFileOperations(
             ? displayedFilesRef.current.find(candidate => candidate.id === target)
             : target;
         if (!file) { toast.error(t('common.operation_failed')); return; }
-        const id = file.id;
+        if (file.subpath) { toast.info(t('v2.subfolder_delete_hint')); return; }
+        const ids = messageIdsOf(file);
         const sourceFolderId = sourceFolder(file, activeFolderId);
         if (!await confirm({ title: t('operations.delete_file'), message: t('operations.delete_file_question'), confirmText: i18n.t("files.delete"), variant: 'danger' }) || !isCurrent()) return;
         try {
-            await invoke('cmd_delete_file', { messageId: id, folderId: sourceFolderId, ownerId });
+            for (const id of ids) await invoke('cmd_delete_file', { messageId: id, folderId: sourceFolderId, ownerId });
             if (!isCurrent()) return;
-            updateFileQueryData(queryClient, sourceFolderId, new Set([id]), () => null, ownerId);
+            updateFileQueryData(queryClient, sourceFolderId, new Set(ids), () => null, ownerId);
             void invalidateOwnedFileQueries(queryClient, ownerId);
             toast.success(t('operations.file_deleted'));
         } catch (error) {
@@ -62,9 +64,9 @@ export function useFileOperations(
         const ids = [...selectedIdsRef.current];
         if (ids.length === 0) return;
         const targets = ids.map(id => displayedFilesRef.current.find(file => file.id === id))
-            .filter((file): file is TelegramFile => Boolean(file))
-            .map(file => ({ id: file.id, folderId: sourceFolder(file, activeFolderId) }));
-        if (targets.length !== ids.length) { toast.error(t('common.operation_failed')); return; }
+            .filter((file): file is TelegramFile => Boolean(file) && !file?.subpath)
+            .map(file => ({ id: file.id, ids: messageIdsOf(file), folderId: sourceFolder(file, activeFolderId) }));
+        if (targets.length === 0) { toast.info(t('v2.subfolder_delete_hint')); return; }
         if (!await confirm({ title: t('operations.delete_files'), message: t('operations.delete_files_question',{count:ids.length}), confirmText: t('operations.delete_all'), variant: 'danger' }) || !isCurrent()) return;
         let success = 0;
         let fail = 0;
@@ -72,10 +74,10 @@ export function useFileOperations(
         for (const target of targets) {
             if (!isCurrent()) return;
             try {
-                await invoke('cmd_delete_file', { messageId: target.id, folderId: target.folderId, ownerId });
+                for (const id of target.ids) await invoke('cmd_delete_file', { messageId: id, folderId: target.folderId, ownerId });
                 if (!isCurrent()) return;
                 success++;
-                deletedByFolder.set(target.folderId, [...(deletedByFolder.get(target.folderId) ?? []), target.id]);
+                deletedByFolder.set(target.folderId, [...(deletedByFolder.get(target.folderId) ?? []), ...target.ids]);
             } catch {
                 if (!isCurrent()) return;
                 fail++;
@@ -112,7 +114,9 @@ export function useFileOperations(
     const handleMoveFiles = useCallback(async (files: TelegramFile[], targetFolderId: number | null, onSuccess?: () => void, confirmLarge = false) => {
         const isCurrent = capture();
         if (!ownerId || !isCurrent() || !files.length) return false;
-        const ids = [...new Set(files.map(file => file.id))];
+        files = files.filter(file => !file.subpath);
+        if (!files.length) return false;
+        const ids = [...new Set(files.flatMap(messageIdsOf))];
         const sourceFolders = new Set(files.map(file => sourceFolder(file, activeFolderId)));
         if (sourceFolders.size !== 1) { toast.info(t('operations.move_one_source')); return false; }
         const sourceFolderId = sourceFolders.values().next().value!;
@@ -126,7 +130,7 @@ export function useFileOperations(
             if (!isCurrent()) return false;
             updateFileQueryData(queryClient, sourceFolderId, new Set(ids), () => null, ownerId);
             void invalidateOwnedFileQueries(queryClient, ownerId);
-            toast.success(t('operations.moved_count',{count:ids.length}));
+            toast.success(t('operations.moved_count',{count:files.length}));
             onSuccess?.();
             return true;
         } catch (error) {
@@ -139,7 +143,7 @@ export function useFileOperations(
         const ids = selectedIdsRef.current;
         if (ids.length === 0) return;
         const currentFiles = displayedFilesRef.current;
-        const targetFiles = currentFiles.filter((f) => ids.includes(f.id));
+        const targetFiles = currentFiles.filter((f) => ids.includes(f.id) && !f.subpath);
         if (targetFiles.length === 0) return;
         if (queueBulkDownload) {
             queueBulkDownload(targetFiles, activeFolderId);

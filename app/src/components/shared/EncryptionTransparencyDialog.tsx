@@ -4,6 +4,7 @@ import { useRef } from 'react';
 import { AlertTriangle, KeyRound, ShieldCheck, X } from 'lucide-react';
 import type { EncryptionState } from '../../types';
 import { useModalFocus } from '../../hooks/useModalFocus';
+import { Layer } from '../ui/Layer';
 
 interface EncryptionTransparencyDialogProps {
   onClose: () => void;
@@ -16,7 +17,7 @@ export function EncryptionTransparencyDialog({ onClose, state }: EncryptionTrans
   useModalFocus(panelRef, onClose);
   const locked = state === 'encrypted_locked' || state === 'encrypted_key_missing';
   return (
-    <div className="fixed inset-0 z-[290] flex items-center justify-center bg-app-overlay p-4 backdrop-blur-sm" onMouseDown={onClose}>
+    <Layer><div className="fixed inset-0 z-[290] flex items-center justify-center bg-app-overlay p-4 backdrop-blur-sm" onMouseDown={onClose}>
       <div ref={panelRef} role="dialog" aria-modal="true" aria-labelledby="protection-info-title" tabIndex={-1} className="quiet-raised w-[min(520px,calc(100vw-2rem))] overflow-hidden" onMouseDown={event => event.stopPropagation()}>
         <header className="flex items-center justify-between border-b border-app-border-subtle px-5 py-4"><h2 id="protection-info-title" className="flex items-center gap-2 text-base font-semibold text-app-text"><ShieldCheck className="h-5 w-5 text-app-accent" />{state ? i18n.t('protection_copy.why') : i18n.t('protection_copy.how')}</h2><button type="button" onClick={onClose} className="quiet-control p-2 text-app-text-secondary" aria-label={i18n.t('protection_copy.close')}><X className="h-4 w-4" /></button></header>
         <div className="space-y-4 p-5 text-sm leading-6 text-app-text-secondary">
@@ -27,6 +28,6 @@ export function EncryptionTransparencyDialog({ onClose, state }: EncryptionTrans
         </div>
         <footer className="flex justify-end border-t border-app-border-subtle px-5 py-4"><button type="button" onClick={onClose} className="quiet-control bg-app-accent px-4 py-2 text-sm font-semibold text-app-accent-contrast">{i18n.t('ui_copy.understood')}</button></footer>
       </div>
-    </div>
+    </div></Layer>
   );
 }

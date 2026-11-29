@@ -1,11 +1,12 @@
 import { UploadCloud } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
+import { Layer } from '../../ui/Layer';
 
 export function DragDropOverlay({ currentFolderName, fileCount }: { currentFolderName: string; fileCount: number }) {
     const { t } = useTranslation();
 
     return (
-        <div
+        <Layer><div
             data-ui-motion
             className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center pointer-events-none"
         >
@@ -25,6 +26,6 @@ export function DragDropOverlay({ currentFolderName, fileCount }: { currentFolde
                     </p>
                 </div>
             </div>
-        </div>
+        </div></Layer>
     );
 }

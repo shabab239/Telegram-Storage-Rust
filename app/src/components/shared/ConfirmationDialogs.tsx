@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { useModalFocus } from '../../hooks/useModalFocus';
 import type { ConfirmOptions, SecretPromptOptions } from '../../context/ConfirmContext';
 import type { DownloadCollisionPolicy } from '../../types/transfers';
+import { Layer } from '../ui/Layer';
 
 interface Props {
     isOpen: boolean;
@@ -40,7 +41,7 @@ function SecretPromptDialog({ options, onSecret }: { options: SecretPromptOption
     };
     const field = 'w-full rounded-lg border border-telegram-border bg-telegram-bg px-3 py-2 text-sm text-telegram-text outline-none focus:border-telegram-primary';
     return (
-        <div className="fixed inset-0 z-[220] flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm">
+        <Layer><div className="fixed inset-0 z-[220] flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm">
             <form ref={panelRef} role="dialog" aria-modal="true" aria-labelledby="secret-prompt-title" aria-describedby={options.message ? 'secret-prompt-message' : undefined}
                 tabIndex={-1} onSubmit={submit} className="w-full max-w-sm rounded-xl border border-telegram-border bg-telegram-surface p-6 shadow-2xl">
                 <h3 id="secret-prompt-title" className="text-lg font-medium text-telegram-text">{options.title}</h3>
@@ -55,7 +56,7 @@ function SecretPromptDialog({ options, onSecret }: { options: SecretPromptOption
                     <button type="submit" disabled={!secret} className="min-h-11 rounded-lg bg-telegram-primary px-4 text-sm font-medium text-white disabled:opacity-50">{options.confirmText || t('common.confirm')}</button>
                 </div>
             </form>
-        </div>
+        </div></Layer>
     );
 }
 
@@ -69,7 +70,7 @@ export default function ConfirmationDialogs({ isOpen, collisionOpen, options, on
     useModalFocus(collisionPanel, () => onCollision(null), collisionOpen);
     return <>
             {secretOptions && <SecretPromptDialog options={secretOptions} onSecret={onSecret} />}
-            {collisionOpen && <div className="fixed inset-0 z-[210] flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm">
+            {collisionOpen && <Layer><div className="fixed inset-0 z-[210] flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm">
                 <div ref={collisionPanel} role="dialog" aria-modal="true" aria-labelledby="download-collision-title" tabIndex={-1} className="max-h-[90vh] w-full max-w-md overflow-y-auto rounded-xl border border-telegram-border bg-telegram-surface p-6 shadow-2xl">
                     <h3 id="download-collision-title" className="text-lg font-medium">{t('downloadCollision.title')}</h3>
                     <p className="mt-2 text-sm text-telegram-subtext">{t('downloadCollision.description')}</p>
@@ -82,9 +83,9 @@ export default function ConfirmationDialogs({ isOpen, collisionOpen, options, on
                     </fieldset>
                     <div className="flex justify-end gap-3"><button type="button" onClick={() => onCollision(null)} className="min-h-11 rounded-lg px-4 text-sm text-telegram-subtext">{t('common.cancel')}</button><button type="button" onClick={() => onCollision(collisionPolicy)} className={`min-h-11 rounded-lg px-4 text-sm font-medium ${collisionPolicy === 'replace' ? 'bg-red-500/15 text-red-400' : 'bg-telegram-primary text-white'}`}>{t(collisionPolicy === 'replace' ? 'downloadCollision.replace_confirm' : 'downloadCollision.continue')}</button></div>
                 </div>
-            </div>}
+            </div></Layer>}
             {isOpen && (
-                <div className="fixed inset-0 z-[200] flex items-center justify-center bg-black/50 backdrop-blur-sm">
+                <Layer><div className="fixed inset-0 z-[200] flex items-center justify-center bg-black/50 backdrop-blur-sm">
                     <div ref={panelRef} role="dialog" aria-modal="true" aria-labelledby="confirm-dialog-title" tabIndex={-1} className="bg-[#1c1c1c] border border-white/10 rounded-xl p-6 w-96 shadow-2xl animate-in zoom-in-95" onClick={e => e.stopPropagation()}>
                         <h3 id="confirm-dialog-title" className="text-lg font-medium text-white mb-2">{options.title}</h3>
                         <p className="text-telegram-subtext text-sm mb-6 whitespace-pre-line">{options.message}</p>
@@ -100,7 +101,7 @@ export default function ConfirmationDialogs({ isOpen, collisionOpen, options, on
                             </button>
                         </div>
                     </div>
-                </div>
+                </div></Layer>
             )}
     </>;
 }

@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react';
 import { X } from 'lucide-react';
 import i18n from '../../i18n';
+import { Layer } from '../ui/Layer';
 
 export interface ActionItem {
   label: string;
@@ -31,7 +32,7 @@ export function ActionPopover({ actions, onClose, title }: ActionPopoverProps) {
   }, [onClose]);
 
   return (
-    <div
+    <Layer><div
       ref={backdropRef}
       className="fixed inset-0 z-[200] flex items-end justify-center bg-black/40 backdrop-blur-sm animate-in fade-in duration-200"
       onClick={(e) => {
@@ -80,6 +81,6 @@ export function ActionPopover({ actions, onClose, title }: ActionPopoverProps) {
           {i18n.t("common.cancel")}
         </button>
       </div>
-    </div>
+    </div></Layer>
   );
 }

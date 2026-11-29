@@ -8,6 +8,7 @@ import { useModalFocus } from '../../hooks/useModalFocus';
 import { useTranslation } from 'react-i18next';
 import { userFacingError } from '../../services/userFacingError';
 import i18n from '../../i18n';
+import { Layer } from '../ui/Layer';
 
 interface MobileMediaPlayerProps {
   file: TelegramFile;
@@ -155,7 +156,7 @@ export function MobileMediaPlayer({ file, activeFolderId, onClose, preferences }
   }, []);
 
   return (
-    <div ref={panelRef} tabIndex={-1} className="fixed inset-0 z-[220] flex flex-col bg-black" role="dialog" aria-modal="true" aria-label={`Playing ${file.name}`}>
+    <Layer><div ref={panelRef} tabIndex={-1} className="fixed inset-0 z-[220] flex flex-col bg-black" role="dialog" aria-modal="true" aria-label={`Playing ${file.name}`}>
       <header className="flex items-center justify-between gap-3 border-b border-white/10 bg-black/80 px-4 py-3 text-white">
         <div className="min-w-0">
           <p className="truncate text-sm font-semibold">{file.name}</p>
@@ -222,6 +223,6 @@ export function MobileMediaPlayer({ file, activeFolderId, onClose, preferences }
           </div>
         )}
       </main>
-    </div>
+    </div></Layer>
   );
 }

@@ -1124,3 +1124,10 @@ select:is(.app-select, .settings-select):focus-visible {
     transform: none;
   }
 }
+
+/* Dialog panels never outgrow the window; their content scrolls instead of
+   being cut off (overlays are portaled by components/ui/Layer.tsx). */
+[data-layer] > .fixed.inset-0.items-center:not(.viewer-overlay) > :not(.fixed):not(.pointer-events-none) {
+  max-height: calc(100dvh - 2rem);
+  overflow-y: auto;
+}

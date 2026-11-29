@@ -6,6 +6,7 @@ import { onOpenUrl } from '@tauri-apps/plugin-deep-link';
 import { listen } from '@tauri-apps/api/event';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
+import { groupSplitFiles, groupVersions } from '../../services/fileGrouping';
 import { BottomNavBar } from './BottomNavBar';
 import { TouchFileList } from './TouchFileList';
 import { ThemeToggle } from '../shared/ThemeToggle';
@@ -31,6 +32,7 @@ import type { OfflineCacheStatus } from '../../types';
 import { evaluateAndroidTransferPolicy, type AndroidTransferEnvironment } from '../../services/androidTransferPolicy';
 import { effectiveVideoUploadMode } from '../../services/videoUploadMode';
 import i18n from '../../i18n';
+import { Layer } from '../ui/Layer';
 
 const LazyHelpCenterDialog = lazy(() => import('../desktop/dashboard/HelpCenterDialog').then((module) => ({ default: module.HelpCenterDialog })));
 const LazyMobileMediaPlayer = lazy(() => import('./MobileMediaPlayer').then((module) => ({ default: module.MobileMediaPlayer })));
@@ -541,7 +543,9 @@ export default function MobileDashboard({ onLogout }: { onLogout?: () => void })
 
   const [selectedIds, setSelectedIds] = useState<number[]>([]);
   const [fileRenames, setFileRenames] = useState<Map<number, string>>(new Map());
-  const { handleDelete: handleDeleteOp, handleBulkDelete, handleBulkDownload, handleBulkMove } = useFileOperations(activeFolderId, selectedIds, setSelectedIds, allFiles, queueBulkDownload);
+  // Split files show as one file and re-uploads as versions of one file.
+  const groupedAllFiles = useMemo(() => groupVersions(groupSplitFiles(allFiles)), [allFiles]);
+  const { handleDelete: handleDeleteOp, handleBulkDelete, handleBulkDownload, handleBulkMove } = useFileOperations(activeFolderId, selectedIds, setSelectedIds, groupedAllFiles, queueBulkDownload);
 
   const activeFolder = activeFolderId === null
     ? 'Saved Messages'
@@ -758,11 +762,11 @@ export default function MobileDashboard({ onLogout }: { onLogout?: () => void })
   }, [folders, activeFolderId]);
 
   const displayFiles = useMemo(() => {
-    if (fileRenames.size === 0) return allFiles;
-    return allFiles.map(f =>
+    if (fileRenames.size === 0) return groupedAllFiles;
+    return groupedAllFiles.map(f =>
       fileRenames.has(f.id) ? { ...f, name: fileRenames.get(f.id)! } : f
     );
-  }, [allFiles, fileRenames]);
+  }, [groupedAllFiles, fileRenames]);
 
   useEffect(() => {
     if (!isAndroid) return;
@@ -1405,10 +1409,10 @@ export default function MobileDashboard({ onLogout }: { onLogout?: () => void })
 
       {/* Slide-out Sidebar Drawer Overlay */}
       {isSidebarOpen && (
-        <div
+        <Layer><div
           className="fixed inset-0 bg-black/60 z-[100] backdrop-blur-sm transition-opacity duration-300 md:hidden"
           onClick={() => setIsSidebarOpen(false)}
-        />
+        /></Layer>
       )}
 
       {/* Slide-out Sidebar Drawer Panel */}
@@ -1547,7 +1551,7 @@ export default function MobileDashboard({ onLogout }: { onLogout?: () => void })
         </LazyFeatureBoundary>
       )}
       {pdfFile && (
-        <div className="fixed inset-0 z-[100] bg-telegram-bg">
+        <Layer><div className="fixed inset-0 z-[100] bg-telegram-bg">
           <LazyFeatureBoundary>
             <LazyPdfViewer
               file={pdfFile}
@@ -1555,7 +1559,7 @@ export default function MobileDashboard({ onLogout }: { onLogout?: () => void })
               activeFolderId={activeFolderId}
             />
           </LazyFeatureBoundary>
-        </div>
+        </div></Layer>
       )}
       {previewFile && (
         <LazyFeatureBoundary>
@@ -1588,7 +1592,7 @@ export default function MobileDashboard({ onLogout }: { onLogout?: () => void })
 
       {/* Bulk Share Results Modal */}
       {bulkShareLinks && (
-        <div
+        <Layer><div
           className="fixed inset-0 z-[150] flex items-end justify-center bg-black/50 backdrop-blur-sm"
           onClick={() => setBulkShareLinks(null)}
         >
@@ -1668,7 +1672,7 @@ export default function MobileDashboard({ onLogout }: { onLogout?: () => void })
               {i18n.t("settings.done")}
             </button>
           </div>
-        </div>
+        </div></Layer>
       )}
     </div>
   );
